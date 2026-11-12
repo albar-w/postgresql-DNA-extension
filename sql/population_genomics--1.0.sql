@@ -146,3 +146,59 @@ CREATE OPERATOR <@ (
     PROCEDURE = genomic_region_contained_by,
     COMMUTATOR = @>
 );
+
+-- ============================================================
+-- DNA custom type
+-- ============================================================
+
+CREATE TYPE dna;
+
+CREATE FUNCTION dna_in(cstring)
+RETURNS dna
+AS 'MODULE_PATHNAME', 'dna_in'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION dna_out(dna)
+RETURNS cstring
+AS 'MODULE_PATHNAME', 'dna_out'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION dna_recv(internal)
+RETURNS dna
+AS 'MODULE_PATHNAME', 'dna_recv'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION dna_send(dna)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'dna_send'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE TYPE dna (
+    INTERNALLENGTH = variable,
+    INPUT = dna_in,
+    OUTPUT = dna_out,
+    RECEIVE = dna_recv,
+    SEND = dna_send,
+    ALIGNMENT = int4,
+    STORAGE = external
+);
+
+CREATE FUNCTION dna(genomic_region, text)
+RETURNS dna
+AS 'MODULE_PATHNAME', 'dna_constructor'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION region(dna)
+RETURNS genomic_region
+AS 'MODULE_PATHNAME', 'dna_region'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION length(dna)
+RETURNS integer
+AS 'MODULE_PATHNAME', 'dna_length'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION substr(dna, genomic_region)
+RETURNS dna
+AS 'MODULE_PATHNAME', 'dna_substr'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;

@@ -1,7 +1,7 @@
 EXTENSION = population_genomics
 MODULE_big = population_genomics
 
-OBJS = src/genomic_region.o
+OBJS = src/genomic_region.o src/dna.o
 
 DATA = sql/population_genomics--1.0.sql
 
