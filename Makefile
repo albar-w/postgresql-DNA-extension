@@ -1,6 +1,9 @@
-EXTENSION   = DNA
-MODULES 	= DNA
-DATA        = DNA--1.0.sql DNA.control
+EXTENSION = population_genomics
+MODULE_big = population_genomics
+
+OBJS = src/genomic_region.o
+
+DATA = sql/population_genomics--1.0.sql
 
 PG_CONFIG ?= pg_config
 PGXS = $(shell $(PG_CONFIG) --pgxs)

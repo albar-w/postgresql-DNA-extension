@@ -1,0 +1,4 @@
+comment = 'Population Genomics custom types, operators, and aggregates'
+default_version = '1.0'
+module_pathname = '$libdir/population_genomics'
+relocatable = false

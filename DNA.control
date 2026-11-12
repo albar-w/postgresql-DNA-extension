@@ -1,5 +1,0 @@
-# DNA extension
-comment = 'DNA - input/ouput functions for DNA type'
-default_version = '1.0'
-module_pathname = '$libdir/DNA'
-relocatable = true
