@@ -25,6 +25,19 @@ typedef struct GenomicRegion
 } GenomicRegion;
 
 /*
+ * Keep this layout consistent with dna.c.
+ * DNA sequence letters are stored in uppercase.
+ */
+typedef struct Dna
+{
+    int32 vl_len_;
+    int32 chrom;
+    int32 start;
+    int32 end;
+    char letters[FLEXIBLE_ARRAY_MEMBER];
+} Dna;
+
+/*
  * Each run stores:
  *     length : number of consecutive positions
  *     value  : 0, 1, 2, or 3 (where 3 represents '?')
@@ -60,6 +73,7 @@ typedef struct Genotype
 extern Datum genomic_region_in(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(genotype_in);
+PG_FUNCTION_INFO_V1(genotype_from_dna);
 PG_FUNCTION_INFO_V1(genotype_out);
 PG_FUNCTION_INFO_V1(genotype_recv);
 PG_FUNCTION_INFO_V1(genotype_send);
@@ -1098,4 +1112,147 @@ genotype_gin_consistent(PG_FUNCTION_ARGS)
     }
 
     PG_RETURN_BOOL(true);
+}
+
+
+/*
+ * Convert two DNA copies into a genotype relative to a reference.
+ *
+ * At each position:
+ *   - If either copy contains N, the genotype is unknown (3 / '?').
+ *   - Otherwise, count how many copies differ from the reference:
+ *       0 = both copies match
+ *       1 = exactly one copy differs
+ *       2 = both copies differ
+ *
+ * All three DNA values must describe exactly the same genomic region.
+ *
+ * The output is constructed directly as RLE. The DNA inputs are
+ * detoasted once, and no intermediate genotype text is created.
+ */
+Datum
+genotype_from_dna(PG_FUNCTION_ARGS)
+{
+    Dna *copy1 = (Dna *) PG_GETARG_VARLENA_P(0);
+    Dna *copy2 = (Dna *) PG_GETARG_VARLENA_P(1);
+    Dna *reference = (Dna *) PG_GETARG_VARLENA_P(2);
+
+    int32 length1;
+    int32 length2;
+    int32 reference_length;
+    int32 sequence_length;
+    int32 nruns = 0;
+    int32 i;
+    int32 previous_value = -1;
+    int32 run_index = -1;
+    GenotypeRun *runs;
+    Genotype *result;
+
+    /* All inputs must describe exactly the same genomic region. */
+    if (copy1->chrom != copy2->chrom ||
+        copy1->chrom != reference->chrom ||
+        copy1->start != copy2->start ||
+        copy1->start != reference->start ||
+        copy1->end != copy2->end ||
+        copy1->end != reference->end)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("DNA inputs must cover exactly the same genomic region")));
+
+    /*
+     * The inputs have been detoasted by PG_GETARG_VARLENA_P,
+     * so their sequence lengths can be read from their varlena sizes.
+     */
+    length1 = VARSIZE(copy1) - (int32) offsetof(Dna, letters);
+    length2 = VARSIZE(copy2) - (int32) offsetof(Dna, letters);
+    reference_length =
+        VARSIZE(reference) - (int32) offsetof(Dna, letters);
+
+    if (length1 <= 0 ||
+        length1 != length2 ||
+        length1 != reference_length)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("DNA sequence lengths do not match")));
+
+    sequence_length = length1;
+
+    if (genotype_region_length(copy1->chrom,
+                               copy1->start,
+                               copy1->end) != sequence_length)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("DNA sequence length does not match its genomic region")));
+
+    /* First pass: count the number of RLE runs. */
+    for (i = 0; i < sequence_length; i++)
+    {
+        char base1 = copy1->letters[i];
+        char base2 = copy2->letters[i];
+        char ref_base = reference->letters[i];
+        int32 value;
+
+        if (base1 == 'N' || base2 == 'N')
+            value = 3;
+        else
+            value = (base1 != ref_base) + (base2 != ref_base);
+
+        if (i == 0 || value != previous_value)
+            nruns++;
+
+        previous_value = value;
+    }
+
+    if ((Size) nruns >
+        (MaxAllocSize / sizeof(GenotypeRun)))
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("genotype run data is too large")));
+
+    runs = (GenotypeRun *) palloc(
+        (Size) nruns * sizeof(GenotypeRun));
+
+    /* Second pass: populate the RLE runs directly. */
+    previous_value = -1;
+
+    for (i = 0; i < sequence_length; i++)
+    {
+        char base1 = copy1->letters[i];
+        char base2 = copy2->letters[i];
+        char ref_base = reference->letters[i];
+        int32 value;
+
+        if (base1 == 'N' || base2 == 'N')
+            value = 3;
+        else
+            value = (base1 != ref_base) + (base2 != ref_base);
+
+        if (i == 0 || value != previous_value)
+        {
+            run_index++;
+            runs[run_index].length = 1;
+            runs[run_index].value = value;
+        }
+        else
+        {
+            runs[run_index].length++;
+        }
+
+        previous_value = value;
+    }
+
+    result = genotype_make_runs(
+        copy1->chrom,
+        copy1->start,
+        copy1->end,
+        nruns,
+        runs);
+
+    pfree(runs);
+
+    PG_FREE_IF_COPY(copy1, 0);
+    PG_FREE_IF_COPY(copy2, 1);
+    PG_FREE_IF_COPY(reference, 2);
+
+    PG_RETURN_POINTER(result);
 }

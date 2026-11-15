@@ -240,6 +240,15 @@ CREATE TYPE genotype (
 );
 
 -- ============================================================
+-- DNA copies to genotype conversion
+-- ============================================================
+
+CREATE FUNCTION genotype(dna, dna, dna)
+RETURNS genotype
+AS 'MODULE_PATHNAME', 'genotype_from_dna'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- ============================================================
 -- Genotype accessors
 -- ============================================================
 
