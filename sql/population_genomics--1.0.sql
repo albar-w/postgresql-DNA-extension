@@ -406,3 +406,44 @@ DEFAULT FOR TYPE genotype USING gin AS
         internal
     ),
     STORAGE integer;
+
+
+-- ============================================================
+-- Genetic distance aggregate
+-- ============================================================
+
+CREATE FUNCTION genetic_distance_transfn(internal, genotype, genotype)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'genetic_distance_transfn'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION genetic_distance_combine(internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'genetic_distance_combine'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION genetic_distance_final(internal)
+RETURNS double precision
+AS 'MODULE_PATHNAME', 'genetic_distance_final'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION genetic_distance_serialize(internal)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'genetic_distance_serialize'
+LANGUAGE C STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genetic_distance_deserialize(bytea, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'genetic_distance_deserialize'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE AGGREGATE genetic_distance(genotype, genotype)
+(
+    SFUNC = genetic_distance_transfn,
+    STYPE = internal,
+    FINALFUNC = genetic_distance_final,
+    COMBINEFUNC = genetic_distance_combine,
+    SERIALFUNC = genetic_distance_serialize,
+    DESERIALFUNC = genetic_distance_deserialize,
+    PARALLEL = SAFE
+);

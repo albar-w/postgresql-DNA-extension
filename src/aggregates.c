@@ -21,6 +21,26 @@ typedef struct Dna
     char letters[FLEXIBLE_ARRAY_MEMBER];
 } Dna;
 
+
+/*
+ * Keep these layouts consistent with genotype.c.
+ */
+typedef struct GenotypeRun
+{
+    int32 length;
+    int32 value;
+} GenotypeRun;
+
+typedef struct Genotype
+{
+    int32 vl_len_;
+    int32 chrom;
+    int32 start;
+    int32 end;
+    int32 nruns;
+    GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
+} Genotype;
+
 /*
  * Four counters per genomic position:
  *   0 = A
@@ -469,6 +489,407 @@ reference_deserialize(PG_FUNCTION_ARGS)
     }
 
     pq_getmsgend(&buffer);
+
+    PG_FREE_IF_COPY(serialized, 0);
+
+    PG_RETURN_POINTER(state);
+}
+
+/*
+ * Genetic distance aggregate.
+ *
+ * The state accumulates the sum of absolute allele differences and
+ * the number of positions where both genotypes have known values.
+ * It deliberately does not store chromosome coordinates because
+ * separate input rows may represent different chromosomes.
+ */
+typedef struct GeneticDistanceState
+{
+    int64 difference_sum;
+    int64 known_positions;
+} GeneticDistanceState;
+
+#define GENETIC_DISTANCE_STATE_MAGIC 0x47445331
+#define GENETIC_DISTANCE_STATE_VERSION 1
+
+PG_FUNCTION_INFO_V1(genetic_distance_transfn);
+PG_FUNCTION_INFO_V1(genetic_distance_combine);
+PG_FUNCTION_INFO_V1(genetic_distance_final);
+PG_FUNCTION_INFO_V1(genetic_distance_serialize);
+PG_FUNCTION_INFO_V1(genetic_distance_deserialize);
+
+
+/*
+ * Validate a genotype datum before reading its RLE runs.
+ */
+static void
+genetic_distance_validate_genotype(const Genotype *genotype)
+{
+    Size expected_size;
+    int64 expected_length;
+    int64 total_length = 0;
+    int32 i;
+
+    if (VARSIZE(genotype) < offsetof(Genotype, runs))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype datum header")));
+
+    if (genotype->chrom <= 0 ||
+        genotype->start <= 0 ||
+        genotype->end < genotype->start ||
+        genotype->nruns <= 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype metadata")));
+
+    if ((Size) genotype->nruns >
+        (MaxAllocSize - offsetof(Genotype, runs)) /
+        sizeof(GenotypeRun))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype run count")));
+
+    expected_size = offsetof(Genotype, runs) +
+                    (Size) genotype->nruns * sizeof(GenotypeRun);
+
+    if (VARSIZE(genotype) != expected_size)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("incorrect genotype datum size")));
+
+    expected_length = (int64) genotype->end - genotype->start + 1;
+
+    for (i = 0; i < genotype->nruns; i++)
+    {
+        const GenotypeRun *run = &genotype->runs[i];
+
+        if (run->length <= 0 || run->value < 0 || run->value > 3)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("invalid genotype run")));
+
+        if (i > 0 &&
+            run->value == genotype->runs[i - 1].value)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("non-canonical genotype: adjacent runs have equal values")));
+
+        total_length += run->length;
+
+        if (total_length > expected_length)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("genotype runs exceed genomic region length")));
+    }
+
+    if (total_length != expected_length)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("genotype runs do not cover the genomic region")));
+}
+
+
+/*
+ * Transition function.
+ *
+ * Compare two genotypes from one chromosome/region pair using RLE.
+ * Unknown values (3) are excluded from both the sum and denominator.
+ */
+Datum
+genetic_distance_transfn(PG_FUNCTION_ARGS)
+{
+    GeneticDistanceState *state;
+    Genotype *g1;
+    Genotype *g2;
+    MemoryContext aggregate_context;
+    int32 i = 0;
+    int32 j = 0;
+    int32 remaining1;
+    int32 remaining2;
+
+    state = PG_ARGISNULL(0) ? NULL :
+            (GeneticDistanceState *) PG_GETARG_POINTER(0);
+
+    /* Ignore a row if either genotype is NULL. */
+    if (PG_ARGISNULL(1) || PG_ARGISNULL(2))
+    {
+        if (state == NULL)
+            PG_RETURN_NULL();
+
+        PG_RETURN_POINTER(state);
+    }
+
+    g1 = (Genotype *) PG_GETARG_VARLENA_P(1);
+    g2 = (Genotype *) PG_GETARG_VARLENA_P(2);
+
+    genetic_distance_validate_genotype(g1);
+    genetic_distance_validate_genotype(g2);
+
+    if (g1->chrom != g2->chrom ||
+        g1->start != g2->start ||
+        g1->end != g2->end)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("genotypes must cover the same genomic region"),
+                 errdetail("Received %d:%d-%d and %d:%d-%d.",
+                           g1->chrom, g1->start, g1->end,
+                           g2->chrom, g2->start, g2->end)));
+
+    aggregate_context = NULL;
+
+    if (state == NULL)
+    {
+        if (!AggCheckCallContext(fcinfo, &aggregate_context))
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_EXCEPTION),
+                     errmsg("genetic_distance called outside aggregate context")));
+
+        state = MemoryContextAllocZero(
+            aggregate_context, sizeof(GeneticDistanceState));
+    }
+
+    remaining1 = g1->runs[0].length;
+    remaining2 = g2->runs[0].length;
+
+    while (i < g1->nruns && j < g2->nruns)
+    {
+        int32 overlap = Min(remaining1, remaining2);
+        int32 value1 = g1->runs[i].value;
+        int32 value2 = g2->runs[j].value;
+
+        if (value1 != 3 && value2 != 3)
+        {
+            int32 difference = (value1 > value2)
+                               ? value1 - value2
+                               : value2 - value1;
+
+            if (state->known_positions > PG_INT64_MAX - overlap)
+                ereport(ERROR,
+                        (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                         errmsg("genetic distance position count overflow")));
+
+            if (difference != 0 &&
+                (int64) difference >
+                (PG_INT64_MAX - state->difference_sum) / overlap)
+                ereport(ERROR,
+                        (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                         errmsg("genetic distance sum overflow")));
+
+            state->difference_sum += (int64) difference * overlap;
+            state->known_positions += overlap;
+        }
+
+        remaining1 -= overlap;
+        remaining2 -= overlap;
+
+        if (remaining1 == 0)
+        {
+            i++;
+
+            if (i < g1->nruns)
+                remaining1 = g1->runs[i].length;
+        }
+
+        if (remaining2 == 0)
+        {
+            j++;
+
+            if (j < g2->nruns)
+                remaining2 = g2->runs[j].length;
+        }
+    }
+
+    PG_FREE_IF_COPY(g1, 1);
+    PG_FREE_IF_COPY(g2, 2);
+
+    PG_RETURN_POINTER(state);
+}
+
+
+/*
+ * Combine partial states from parallel workers.
+ */
+Datum
+genetic_distance_combine(PG_FUNCTION_ARGS)
+{
+    GeneticDistanceState *state1;
+    GeneticDistanceState *state2;
+    MemoryContext aggregate_context;
+
+    state1 = PG_ARGISNULL(0) ? NULL :
+             (GeneticDistanceState *) PG_GETARG_POINTER(0);
+
+    state2 = PG_ARGISNULL(1) ? NULL :
+             (GeneticDistanceState *) PG_GETARG_POINTER(1);
+
+    if (state1 == NULL && state2 == NULL)
+        PG_RETURN_NULL();
+
+    if ((state1 != NULL &&
+         (state1->difference_sum < 0 || state1->known_positions < 0)) ||
+        (state2 != NULL &&
+         (state2->difference_sum < 0 || state2->known_positions < 0)))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genetic distance aggregate state")));
+
+    if (!AggCheckCallContext(fcinfo, &aggregate_context))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_EXCEPTION),
+                 errmsg("genetic_distance combine called outside aggregate context")));
+
+    if (state1 == NULL)
+    {
+        state1 = MemoryContextAlloc(
+            aggregate_context, sizeof(GeneticDistanceState));
+
+        memcpy(state1, state2, sizeof(GeneticDistanceState));
+
+        PG_RETURN_POINTER(state1);
+    }
+
+    if (state2 == NULL)
+        PG_RETURN_POINTER(state1);
+
+    if (state2->difference_sum >
+        PG_INT64_MAX - state1->difference_sum)
+        ereport(ERROR,
+                (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                 errmsg("genetic distance sum overflow")));
+
+    if (state2->known_positions >
+        PG_INT64_MAX - state1->known_positions)
+        ereport(ERROR,
+                (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                 errmsg("genetic distance position count overflow")));
+
+    state1->difference_sum += state2->difference_sum;
+    state1->known_positions += state2->known_positions;
+
+    PG_RETURN_POINTER(state1);
+}
+
+
+/*
+ * Final result:
+ *
+ *     difference_sum / (2 * known_positions)
+ *
+ * Return NULL if there are no positions known in both genotypes.
+ */
+Datum
+genetic_distance_final(PG_FUNCTION_ARGS)
+{
+    GeneticDistanceState *state;
+
+    if (PG_ARGISNULL(0))
+        PG_RETURN_NULL();
+
+    state = (GeneticDistanceState *) PG_GETARG_POINTER(0);
+
+    if (state->difference_sum < 0 || state->known_positions < 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genetic distance aggregate state")));
+
+    if (state->known_positions == 0)
+        PG_RETURN_NULL();
+
+    PG_RETURN_FLOAT8(
+        (double) state->difference_sum /
+        (2.0 * (double) state->known_positions));
+}
+
+
+/*
+ * Serialize a partial state for parallel aggregation.
+ */
+Datum
+genetic_distance_serialize(PG_FUNCTION_ARGS)
+{
+    GeneticDistanceState *state;
+    StringInfoData buffer;
+
+    if (PG_ARGISNULL(0))
+        PG_RETURN_NULL();
+
+    state = (GeneticDistanceState *) PG_GETARG_POINTER(0);
+
+    if (state->difference_sum < 0 || state->known_positions < 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genetic distance aggregate state")));
+
+    pq_begintypsend(&buffer);
+
+    pq_sendint32(&buffer, GENETIC_DISTANCE_STATE_MAGIC);
+    pq_sendint32(&buffer, GENETIC_DISTANCE_STATE_VERSION);
+    pq_sendint64(&buffer, state->difference_sum);
+    pq_sendint64(&buffer, state->known_positions);
+
+    PG_RETURN_BYTEA_P(pq_endtypsend(&buffer));
+}
+
+
+/*
+ * Deserialize a partial state from a parallel worker.
+ */
+Datum
+genetic_distance_deserialize(PG_FUNCTION_ARGS)
+{
+    bytea *serialized;
+    StringInfoData buffer;
+    MemoryContext aggregate_context;
+    GeneticDistanceState *state;
+    int32 magic;
+    int32 version;
+    int64 difference_sum;
+    int64 known_positions;
+
+    if (PG_ARGISNULL(0))
+        PG_RETURN_NULL();
+
+    serialized = PG_GETARG_BYTEA_PP(0);
+
+    buffer.data = VARDATA_ANY(serialized);
+    buffer.len = VARSIZE_ANY_EXHDR(serialized);
+    buffer.maxlen = buffer.len;
+    buffer.cursor = 0;
+
+    if (buffer.len != 24)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+                 errmsg("invalid serialized genetic distance state")));
+
+    magic = pq_getmsgint(&buffer, 4);
+    version = pq_getmsgint(&buffer, 4);
+    difference_sum = pq_getmsgint64(&buffer);
+    known_positions = pq_getmsgint64(&buffer);
+
+    if (magic != GENETIC_DISTANCE_STATE_MAGIC ||
+        version != GENETIC_DISTANCE_STATE_VERSION)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+                 errmsg("unrecognized serialized genetic distance state")));
+
+    if (difference_sum < 0 || known_positions < 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+                 errmsg("negative value in serialized genetic distance state")));
+
+    pq_getmsgend(&buffer);
+
+    if (!AggCheckCallContext(fcinfo, &aggregate_context))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_EXCEPTION),
+                 errmsg("genetic_distance deserialize called outside aggregate context")));
+
+    state = MemoryContextAlloc(
+        aggregate_context, sizeof(GeneticDistanceState));
+
+    state->difference_sum = difference_sum;
+    state->known_positions = known_positions;
 
     PG_FREE_IF_COPY(serialized, 0);
 
