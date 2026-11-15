@@ -202,3 +202,157 @@ CREATE FUNCTION substr(dna, genomic_region)
 RETURNS dna
 AS 'MODULE_PATHNAME', 'dna_substr'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- ============================================================
+-- Genotype custom type
+-- ============================================================
+
+CREATE TYPE genotype;
+
+CREATE FUNCTION genotype_in(cstring)
+RETURNS genotype
+AS 'MODULE_PATHNAME', 'genotype_in'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genotype_out(genotype)
+RETURNS cstring
+AS 'MODULE_PATHNAME', 'genotype_out'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genotype_recv(internal)
+RETURNS genotype
+AS 'MODULE_PATHNAME', 'genotype_recv'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genotype_send(genotype)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'genotype_send'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE TYPE genotype (
+    INTERNALLENGTH = variable,
+    INPUT = genotype_in,
+    OUTPUT = genotype_out,
+    RECEIVE = genotype_recv,
+    SEND = genotype_send,
+    ALIGNMENT = int4,
+    STORAGE = extended
+);
+
+-- ============================================================
+-- Genotype accessors
+-- ============================================================
+
+CREATE FUNCTION region(genotype)
+RETURNS genomic_region
+AS 'MODULE_PATHNAME', 'genotype_region'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION length(genotype)
+RETURNS integer
+AS 'MODULE_PATHNAME', 'genotype_length'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- ============================================================
+-- Genotype value lookup
+-- ============================================================
+
+CREATE FUNCTION get(genotype, integer)
+RETURNS smallint
+AS 'MODULE_PATHNAME', 'genotype_get'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- ============================================================
+-- Genotype substring
+-- ============================================================
+
+CREATE FUNCTION substr(genotype, genomic_region)
+RETURNS genotype
+AS 'MODULE_PATHNAME', 'genotype_substr'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+-- ============================================================
+-- Genotype value counts
+-- ============================================================
+
+CREATE FUNCTION counts(genotype)
+RETURNS bigint[]
+AS 'MODULE_PATHNAME', 'genotype_counts'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+
+-- ============================================================
+-- Genotype pattern containment operator
+-- ============================================================
+
+CREATE FUNCTION genotype_contains(genotype, genotype)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'genotype_contains'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR @> (
+    LEFTARG = genotype,
+    RIGHTARG = genotype,
+    PROCEDURE = genotype_contains
+);
+
+-- ============================================================
+-- Genotype GIN index support
+-- ============================================================
+
+CREATE FUNCTION genotype_gin_extract_value(genotype, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'genotype_gin_extract_value'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genotype_gin_extract_query(
+    genotype,
+    internal,
+    smallint,
+    internal,
+    internal,
+    internal,
+    internal
+)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'genotype_gin_extract_query'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION genotype_gin_consistent(
+    internal,
+    smallint,
+    genotype,
+    integer,
+    internal,
+    internal,
+    internal,
+    internal
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'genotype_gin_consistent'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR CLASS genotype_gin_ops
+DEFAULT FOR TYPE genotype USING gin AS
+    OPERATOR 1 @> (genotype, genotype),
+    FUNCTION 2 genotype_gin_extract_value(genotype, internal),
+    FUNCTION 3 genotype_gin_extract_query(
+        genotype,
+        internal,
+        smallint,
+        internal,
+        internal,
+        internal,
+        internal
+    ),
+    FUNCTION 4 genotype_gin_consistent(
+        internal,
+        smallint,
+        genotype,
+        integer,
+        internal,
+        internal,
+        internal,
+        internal
+    ),
+    STORAGE integer;
