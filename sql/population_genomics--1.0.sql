@@ -203,6 +203,47 @@ RETURNS dna
 AS 'MODULE_PATHNAME', 'dna_substr'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
+
+-- ============================================================
+-- Reference DNA aggregate
+-- ============================================================
+
+CREATE FUNCTION reference_transfn(internal, dna)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'reference_transfn'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION reference_combine(internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'reference_combine'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION reference_final(internal)
+RETURNS dna
+AS 'MODULE_PATHNAME', 'reference_final'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE FUNCTION reference_serialize(internal)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'reference_serialize'
+LANGUAGE C STRICT PARALLEL SAFE;
+
+CREATE FUNCTION reference_deserialize(bytea, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'reference_deserialize'
+LANGUAGE C PARALLEL SAFE;
+
+CREATE AGGREGATE reference(dna)
+(
+    SFUNC = reference_transfn,
+    STYPE = internal,
+    FINALFUNC = reference_final,
+    COMBINEFUNC = reference_combine,
+    SERIALFUNC = reference_serialize,
+    DESERIALFUNC = reference_deserialize,
+    PARALLEL = SAFE
+);
+
 -- ============================================================
 -- Genotype custom type
 -- ============================================================
