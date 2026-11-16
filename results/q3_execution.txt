@@ -1,0 +1,74 @@
+Q3: Compare serial and parallel reference construction
+Serial execution plan
+SET
+                                                             QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=155.81..157.31 rows=600 width=66) (actual time=297.374..297.377 rows=9 loops=1)
+   Sort Key: i.species, ((region(d.seq))::text)
+   Sort Method: quicksort  Memory: 246kB
+   Buffers: shared hit=29875
+   ->  HashAggregate  (cost=117.62..128.12 rows=600 width=66) (actual time=296.678..297.270 rows=9 loops=1)
+         Group Key: i.species, (region(d.seq))::text
+         Batches: 1  Memory Usage: 7112kB
+         Buffers: shared hit=29869
+         ->  Hash Join  (cost=15.15..93.32 rows=3240 width=52) (actual time=0.150..8.193 rows=3240 loops=1)
+               Hash Cond: (d.ind_id = i.id)
+               Buffers: shared hit=9767
+               ->  Seq Scan on individual_seq d  (cost=0.00..53.40 rows=3240 width=22) (actual time=0.006..0.336 rows=3240 loops=1)
+                     Buffers: shared hit=21
+               ->  Hash  (cost=8.40..8.40 rows=540 width=6) (actual time=0.086..0.086 rows=540 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 30kB
+                     Buffers: shared hit=3
+                     ->  Seq Scan on individual i  (cost=0.00..8.40 rows=540 width=6) (actual time=0.004..0.037 rows=540 loops=1)
+                           Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=198
+ Planning Time: 0.282 ms
+ Execution Time: 298.203 ms
+(22 rows)
+
+Parallel execution plan
+SET
+SET
+SET
+SET
+                                                                    QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=109.99..111.49 rows=600 width=66) (actual time=301.981..302.256 rows=9 loops=1)
+   Sort Key: i.species, ((region(d.seq))::text)
+   Sort Method: quicksort  Memory: 246kB
+   Buffers: shared hit=30149
+   ->  HashAggregate  (cost=71.80..82.30 rows=600 width=66) (actual time=301.227..302.073 rows=9 loops=1)
+         Group Key: i.species, ((region(d.seq))::text)
+         Batches: 1  Memory Usage: 7112kB
+         Buffers: shared hit=30149
+         ->  Gather  (cost=8.06..47.50 rows=3240 width=52) (actual time=0.531..1.577 rows=3240 loops=1)
+               Workers Planned: 3
+               Workers Launched: 3
+               Buffers: shared hit=10047
+               ->  Parallel Hash Join  (cost=8.06..47.50 rows=1045 width=52) (actual time=0.174..2.762 rows=810 loops=4)
+                     Hash Cond: (d.ind_id = i.id)
+                     Buffers: shared hit=10047
+                     ->  Parallel Seq Scan on individual_seq d  (cost=0.00..31.45 rows=1045 width=22) (actual time=0.004..0.054 rows=810 loops=4)
+                           Buffers: shared hit=21
+                     ->  Parallel Hash  (cost=5.25..5.25 rows=225 width=6) (actual time=0.026..0.027 rows=135 loops=4)
+                           Buckets: 1024  Batches: 1  Memory Usage: 40kB
+                           Buffers: shared hit=3
+                           ->  Parallel Seq Scan on individual i  (cost=0.00..5.25 rows=225 width=6) (actual time=0.004..0.046 rows=540 loops=1)
+                                 Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=18
+ Planning Time: 0.159 ms
+ Execution Time: 302.585 ms
+(26 rows)
+
+Compare serial and parallel results
+ compared_references | mismatched_references
+---------------------+-----------------------
+                   9 |                     0
+(1 row)
+
+RESET
+RESET
+RESET
+RESET

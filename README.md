@@ -25,6 +25,7 @@ A GIN operator class supports indexed genotype pattern containment using `@>`.
 
 ```text
 Population_Genomics/
+├── .gitignore
 ├── Makefile
 ├── population_genomics.control
 ├── README.md
@@ -43,7 +44,7 @@ Population_Genomics/
 │   ├── load.sql
 │   ├── species.csv
 │   ├── individual.csv
-│   └── raw_seq.tsv
+│   └── raw_seq.tsv.gz
 ├── tests/
 │   └── test_population_genomics.sql
 ├── queries/
@@ -58,7 +59,7 @@ Population_Genomics/
     ├── q3_execution.txt
     ├── q4_execution.txt
     └── q5_execution.txt
-
+```
 
 ## 3. Requirements
 
@@ -101,11 +102,12 @@ The supplied dataset contains three species:
 | Jackal | 120 | 4 |
 | **Total** | **540** | **9 species/chromosome combinations** |
 
-The raw data contains both DNA copies for each chromosome of every individual. `N` denotes an unreadable nucleotide.
+The raw data contains both DNA copies for each chromosome of every individual. `N` denotes an unreadable nucleotide. The dataset is stored as `dataset/raw_seq.tsv.gz` to reduce repository size.
 
-First, create the raw relational schema and load the CSV/TSV files. Run the loader from the dataset directory because its `\copy` commands use relative paths:
+First, decompress the dataset and create the raw relational schema and load the CSV/TSV files. Run the loader from the dataset directory because its `\copy` commands use relative paths:
 
     cd dataset
+    gunzip -k raw_seq.tsv.gz
     psql -d population_genomics -f schema.sql -f load.sql
     cd ..
 
@@ -256,6 +258,7 @@ Execution times are environment-dependent. The saved result files contain the de
 ## 10. Reproducibility notes
 
 - Build against the same PostgreSQL major version used by the server.
+- From the repository root, run `cd dataset && gunzip -k raw_seq.tsv.gz` before loading.
 - Run the raw loader from `dataset/` because it uses relative `\copy` paths.
 - Install the extension before creating the typed tables.
 - Run `sql/populate_typed.sql` only once on empty typed tables.

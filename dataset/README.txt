@@ -14,3 +14,18 @@ N = a letter that could not be read.
 Going further (not required): the individuals are not independent. Each group is made of
 several packs, and the packs of families over several generations. You can try to rebuild
 them from the genotypes alone: clusters, relatives, family or population trees.
+
+Compressed dataset
+------------------
+
+The raw sequence dataset is stored in this repository as raw_seq.tsv.gz
+to reduce repository size.
+
+Before loading the dataset, decompress it from this directory:
+
+    gunzip -k raw_seq.tsv.gz
+
+This creates raw_seq.tsv while preserving the compressed archive.
+
+Then follow the normal schema and loading instructions. The load.sql
+script expects raw_seq.tsv to be present in the dataset directory.

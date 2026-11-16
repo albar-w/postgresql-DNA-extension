@@ -1,0 +1,63 @@
+Q5: Compare custom DNA and genotype storage with text representations
+Execution plan and storage measurements
+                                                                         QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=478.91..483.29 rows=73 width=237) (actual time=59.215..59.732 rows=6 loops=1)
+   Group Key: s.name, "*SELECT* 1".data_type
+   Buffers: shared hit=20416
+   ->  Sort  (cost=478.91..479.09 rows=73 width=53) (actual time=59.148..59.303 rows=4860 loops=1)
+         Sort Key: s.name, "*SELECT* 1".data_type
+         Sort Method: quicksort  Memory: 455kB
+         Buffers: shared hit=20416
+         ->  Hash Join  (cost=16.22..476.65 rows=73 width=53) (actual time=0.221..57.747 rows=4860 loops=1)
+               Hash Cond: ("*SELECT* 1".species = s.id)
+               Buffers: shared hit=20413
+               ->  Append  (cost=15.15..462.56 rows=4860 width=50) (actual time=0.187..57.109 rows=4860 loops=1)
+                     Buffers: shared hit=20412
+                     ->  Subquery Scan on "*SELECT* 1"  (cost=15.15..158.12 rows=3240 width=50) (actual time=0.186..31.967 rows=3240 loops=1)
+                           Buffers: shared hit=20149
+                           ->  Hash Join  (cost=15.15..125.72 rows=3240 width=50) (actual time=0.186..31.705 rows=3240 loops=1)
+                                 Hash Cond: (d.ind_id = i.id)
+                                 Buffers: shared hit=20149
+                                 ->  Seq Scan on individual_seq d  (cost=0.00..53.40 rows=3240 width=22) (actual time=0.004..0.212 rows=3240 loops=1)
+                                       Buffers: shared hit=21
+                                 ->  Hash  (cost=8.40..8.40 rows=540 width=6) (actual time=0.083..0.084 rows=540 loops=1)
+                                       Buckets: 1024  Batches: 1  Memory Usage: 30kB
+                                       Buffers: shared hit=3
+                                       ->  Seq Scan on individual i  (cost=0.00..8.40 rows=540 width=6) (actual time=0.003..0.036 rows=540 loops=1)
+                                             Buffers: shared hit=3
+                     ->  Subquery Scan on "*SELECT* 2"  (cost=15.15..280.14 rows=1620 width=50) (actual time=0.170..24.849 rows=1620 loops=1)
+                           Buffers: shared hit=263
+                           ->  Hash Join  (cost=15.15..263.94 rows=1620 width=50) (actual time=0.169..24.735 rows=1620 loops=1)
+                                 Hash Cond: (g.ind_id = i_1.id)
+                                 Buffers: shared hit=263
+                                 ->  Seq Scan on individual_genotype g  (cost=0.00..220.20 rows=1620 width=965) (actual time=0.009..0.218 rows=1620 loops=1)
+                                       Buffers: shared hit=204
+                                 ->  Hash  (cost=8.40..8.40 rows=540 width=6) (actual time=0.070..0.070 rows=540 loops=1)
+                                       Buckets: 1024  Batches: 1  Memory Usage: 30kB
+                                       Buffers: shared hit=3
+                                       ->  Seq Scan on individual i_1  (cost=0.00..8.40 rows=540 width=6) (actual time=0.005..0.035 rows=540 loops=1)
+                                             Buffers: shared hit=3
+               ->  Hash  (cost=1.03..1.03 rows=3 width=7) (actual time=0.020..0.020 rows=3 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                     Buffers: shared hit=1
+                     ->  Seq Scan on species s  (cost=0.00..1.03 rows=3 width=7) (actual time=0.015..0.015 rows=3 loops=1)
+                           Buffers: shared hit=1
+ Planning:
+   Buffers: shared hit=345
+ Planning Time: 0.631 ms
+ Execution Time: 60.056 ms
+(45 rows)
+
+Storage comparison results
+ species | data_type | number_of_values | custom_total_bytes | text_total_bytes | custom_avg_bytes | text_avg_bytes | storage_reduction_percent | text_to_custom_ratio
+---------+-----------+------------------+--------------------+------------------+------------------+----------------+---------------------------+----------------------
+ fox     | DNA       |              480 |           19205760 |         19206720 |         40012.00 |       40014.00 |                      0.00 |                 1.00
+ fox     | Genotype  |              240 |             230390 |          9603360 |           959.96 |       40014.00 |                     97.60 |                41.68
+ jackal  | DNA       |              960 |           13451520 |         13453200 |         14012.00 |       14013.75 |                      0.01 |                 1.00
+ jackal  | Genotype  |              480 |             542665 |          6726600 |          1130.55 |       14013.75 |                     91.93 |                12.40
+ wolf    | DNA       |             1800 |           54021600 |         54025200 |         30012.00 |       30014.00 |                      0.01 |                 1.00
+ wolf    | Genotype  |              900 |             831659 |         27012600 |           924.07 |       30014.00 |                     96.92 |                32.48
+(6 rows)
+
+End of Q5
