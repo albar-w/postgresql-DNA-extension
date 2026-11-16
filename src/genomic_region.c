@@ -132,9 +132,14 @@ genomic_region_parse(char *str)
 
     start = parse_positive_int32(&cursor);
 
-    expect_character(&cursor, '-');
-
-    end = parse_positive_int32(&cursor);
+    skip_whitespace(&cursor);
+    if (*cursor == '-')
+    {
+        cursor++;
+        end = parse_positive_int32(&cursor);
+    }
+    else
+        end = start;
 
     skip_whitespace(&cursor);
 

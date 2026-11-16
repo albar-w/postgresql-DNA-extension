@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 \echo 'Q1: Find wolves carrying the specified genotype pattern'
 
 CREATE INDEX IF NOT EXISTS individual_genotype_gt_gin
@@ -17,8 +18,8 @@ SELECT COUNT(*)
 FROM individual_genotype g
 JOIN individual i ON i.id = g.ind_id
 WHERE i.species = 1
-  AND region(g.gt)::text = '1:1-40000'
-  AND g.gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype;
+  AND region(g.gt)::text = '2:1-30000'
+  AND g.gt @> '2:16002-16028 1?????1???????1???????????1'::genotype;
 
 \echo 'GIN index plan'
 
@@ -31,18 +32,19 @@ SELECT COUNT(*)
 FROM individual_genotype g
 JOIN individual i ON i.id = g.ind_id
 WHERE i.species = 1
-  AND region(g.gt)::text = '1:1-40000'
-  AND g.gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype;
+  AND region(g.gt)::text = '2:1-30000'
+  AND g.gt @> '2:16002-16028 1?????1???????1???????????1'::genotype;
 
-\echo 'Final matching count'
+\echo 'Matching wolf IDs'
 
 RESET enable_indexscan;
 RESET enable_bitmapscan;
 RESET enable_seqscan;
 
-SELECT COUNT(*) AS matching_wolves
+SELECT g.ind_id AS matching_wolf
 FROM individual_genotype g
 JOIN individual i ON i.id = g.ind_id
 WHERE i.species = 1
-  AND region(g.gt)::text = '1:1-40000'
-  AND g.gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype;
+  AND region(g.gt)::text = '2:1-30000'
+  AND g.gt @> '2:16002-16028 1?????1???????1???????????1'::genotype
+ORDER BY g.ind_id;

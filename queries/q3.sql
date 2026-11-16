@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 \echo 'Q3: Compare serial and parallel reference construction'
 
 \echo 'Serial execution plan'
@@ -18,6 +19,9 @@ GROUP BY
 ORDER BY
     i.species,
     region(d.seq)::text;
+
+CREATE TEMP TABLE serial_result AS
+SELECT i.species, region(d.seq)::text AS chromosome_region, reference(d.seq)::text AS consensus FROM individual_seq d JOIN individual i ON i.id = d.ind_id GROUP BY i.species, region(d.seq)::text;
 
 \echo 'Parallel execution plan'
 
@@ -43,24 +47,9 @@ ORDER BY
 
 \echo 'Compare serial and parallel results'
 
-WITH serial_result AS (
-    SELECT
-        i.species,
-        region(d.seq)::text AS chromosome_region,
-        reference(d.seq)::text AS consensus
-    FROM individual_seq d
-    JOIN individual i ON i.id = d.ind_id
-    GROUP BY i.species, region(d.seq)::text
-),
-parallel_result AS (
-    SELECT
-        i.species,
-        region(d.seq)::text AS chromosome_region,
-        reference(d.seq)::text AS consensus
-    FROM individual_seq d
-    JOIN individual i ON i.id = d.ind_id
-    GROUP BY i.species, region(d.seq)::text
-)
+CREATE TEMP TABLE parallel_result AS
+SELECT i.species, region(d.seq)::text AS chromosome_region, reference(d.seq)::text AS consensus FROM individual_seq d JOIN individual i ON i.id = d.ind_id GROUP BY i.species, region(d.seq)::text;
+
 SELECT
     COUNT(*) AS compared_references,
     COUNT(*) FILTER (

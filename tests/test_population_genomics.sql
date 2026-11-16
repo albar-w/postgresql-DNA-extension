@@ -163,3 +163,21 @@ SELECT pg_temp.assert_true(
 );
 
 \echo 'All Population Genomics tests passed'
+
+SELECT pg_temp.assert_true('2:7'::genomic_region = '2:7-7'::genomic_region,
+    'single-position genomic region');
+
+-- Compare exact results for zero-only and wildcard-only indexed searches.
+SET enable_seqscan = off;
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM genotype_gin_test WHERE gt @> '1:1-8 ????????'::genotype;
+SELECT pg_temp.assert_true(
+    (SELECT array_agg(id ORDER BY id) FROM genotype_gin_test
+     WHERE gt @> '1:1-8 00000000'::genotype) = ARRAY[1],
+    'GIN zero-only pattern includes genotypes without index keys');
+SELECT pg_temp.assert_true(
+    (SELECT array_agg(id ORDER BY id) FROM genotype_gin_test
+     WHERE gt @> '1:1-8 ????????'::genotype) = ARRAY[1,2,3,4],
+    'GIN wildcard-only pattern includes every matching row');
+RESET enable_seqscan;
+\echo 'Extended tests passed'

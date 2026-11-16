@@ -58,7 +58,8 @@ Population_Genomics/
     ├── q2_execution.txt
     ├── q3_execution.txt
     ├── q4_execution.txt
-    └── q5_execution.txt
+    ├── q5_execution.txt
+    └── test_results.txt
 ```
 
 ## 3. Requirements
@@ -241,13 +242,21 @@ The five SQL workloads are in `queries/`. Their execution plans and results are 
 | Q4 | Individuals with the highest proportion of unknown genotype positions |
 | Q5 | Storage comparison between custom DNA/genotype types and text representations |
 
-### Main observations
+### Validated results
 
-- **Q1:** The GIN plan returned 48 matching wolves and ran approximately 8.62 times faster than the sequential-scan plan in the recorded run.
-- **Q2:** The three closest wolves to the selected reference individual all belonged to group 1.
-- **Q3:** The parallel plan was approximately 1.18 times faster in the recorded dataset run. The plan parallelized scans and joins; its final reference aggregate remained above the `Gather` node. Partial/final parallel aggregation was also verified separately with a larger synthetic workload.
-- **Q4:** The five individuals with the highest unknown-position proportions were wolf IDs 40–44, all in group 1. This is an observed pattern in the supplied dataset and does not establish causality.
-- **Q5:** RLE genotype storage was approximately 91.93%–97.60% smaller than the corresponding text representation in the recorded measurements. DNA storage was close to its text representation in size.
+The corrected working tree was built and tested on PostgreSQL 16 in the `postgres:16-bookworm` Docker image on 2026-11-16. Logs are saved in `results/`.
+
+- All 18 functional assertions passed, including single-position region syntax and zero-only/wildcard-only GIN searches. The wildcard test plan confirms a Bitmap Index Scan.
+- Dataset validation found 3,240 DNA sequences, 9 references and 1,620 genotypes, with no reported missing/duplicate pairs or DNA mismatches.
+- Q1 searches genotype 1 at chromosome 2 positions 16002, 16008, 16016 and 16028. Matching wolves: 12, 34, 77, 121, 182 and 255. Sequential execution took 2.020 ms versus 0.038 ms with a forced GIN plan in this single run. Planner settings deliberately select each access method; this is not a repeated benchmark.
+- Q2 found wolves 7, 26 and 55 closest to wolf 1; all are in group 1.
+- Q3 materializes each result under its own parallelism settings. All 9 references agree. Serial execution took 207.661 ms and parallel execution 201.553 ms. The dataset plan parallelizes scans/joins, not the aggregate itself.
+- A separate 20,000-row synthetic reference test shows Partial Aggregate, Gather and Finalize Aggregate with 4 workers launched. Its output equals the serial result (`results/test_results.txt`).
+- On a stored five-million-base DNA value, length took 0.015 ms, a ten-base substring 0.019 ms, and length after text conversion 4.215 ms (`results/test_results.txt`).
+- Q4 identifies wolves 40–44 as having the highest unknown proportions; all belong to group 1. This observation does not establish causality.
+- Q5 reports the measured storage sizes. RLE benefits long identical runs; frequently alternating values can require more run records and lose that advantage. DNA uses one byte per base and its storage is close to its text size; it is not bit-packed.
+
+Run `tests/dna_performance.sql` and `tests/parallel_reference.sql` separately after the functional suite for the additional experiments. Each script is intended for a fresh session in the test database.
 
 Execution times are environment-dependent. The saved result files contain the detailed plans, buffer statistics, and query outputs.
 
