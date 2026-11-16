@@ -1,0 +1,290 @@
+Additional validation results
+PostgreSQL 16; postgres:16-bookworm; run 2026-11-16.
+Timings describe a single local run.
+
+Functional assertions
+=====================
+Testing Population Genomics extension
+CREATE FUNCTION
+1. genomic_region tests
+psql:tests/test_population_genomics.sql:27: NOTICE:  PASS: genomic_region constructor and accessors
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:32: NOTICE:  PASS: genomic_region endpoint overlap
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:38: NOTICE:  PASS: genomic_region containment
+ assert_true
+-------------
+
+(1 row)
+
+2. DNA tests
+psql:tests/test_population_genomics.sql:45: NOTICE:  PASS: DNA constructor and length
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:53: NOTICE:  PASS: DNA substring
+ assert_true
+-------------
+
+(1 row)
+
+3. Reference aggregate tests
+psql:tests/test_population_genomics.sql:67: NOTICE:  PASS: reference aggregate consensus
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:79: NOTICE:  PASS: reference aggregate tie handling
+ assert_true
+-------------
+
+(1 row)
+
+4. Genotype conversion and accessor tests
+psql:tests/test_population_genomics.sql:90: NOTICE:  PASS: DNA copies to genotype conversion
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:96: NOTICE:  PASS: genotype length and counts
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:102: NOTICE:  PASS: genotype positional lookup and unknown handling
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:110: NOTICE:  PASS: genotype substring
+ assert_true
+-------------
+
+(1 row)
+
+5. Genotype containment tests
+psql:tests/test_population_genomics.sql:118: NOTICE:  PASS: genotype wildcard pattern containment
+ assert_true
+-------------
+
+(1 row)
+
+6. Genetic distance aggregate tests
+psql:tests/test_population_genomics.sql:130: NOTICE:  PASS: genetic_distance with unknown positions
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:138: NOTICE:  PASS: genetic_distance maximum distance
+ assert_true
+-------------
+
+(1 row)
+
+7. GIN index tests
+CREATE TABLE
+INSERT 0 4
+CREATE INDEX
+psql:tests/test_population_genomics.sql:163: NOTICE:  PASS: GIN-indexed genotype containment result
+ assert_true
+-------------
+
+(1 row)
+
+All Population Genomics tests passed
+psql:tests/test_population_genomics.sql:168: NOTICE:  PASS: single-position genomic region
+ assert_true
+-------------
+
+(1 row)
+
+SET
+                                                          QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------
+ Bitmap Heap Scan on genotype_gin_test  (cost=48.11..52.14 rows=2 width=4) (actual time=0.005..0.005 rows=4 loops=1)
+   Recheck Cond: (gt @> '1:1-8 ????????'::genotype)
+   Heap Blocks: exact=1
+   Buffers: local hit=4
+   ->  Bitmap Index Scan on genotype_gin_test_idx  (cost=0.00..48.11 rows=2 width=0) (actual time=0.003..0.003 rows=4 loops=1)
+         Index Cond: (gt @> '1:1-8 ????????'::genotype)
+         Buffers: local hit=3
+ Planning:
+   Buffers: local hit=1
+ Planning Time: 0.009 ms
+ Execution Time: 0.011 ms
+(11 rows)
+
+psql:tests/test_population_genomics.sql:177: NOTICE:  PASS: GIN zero-only pattern includes genotypes without index keys
+ assert_true
+-------------
+
+(1 row)
+
+psql:tests/test_population_genomics.sql:181: NOTICE:  PASS: GIN wildcard-only pattern includes every matching row
+ assert_true
+-------------
+
+(1 row)
+
+RESET
+Extended tests passed
+
+Dataset validation
+==================
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+BEGIN
+INSERT 0 3240
+INSERT 0 9
+INSERT 0 1620
+ANALYZE
+ANALYZE
+ANALYZE
+COMMIT
+1. Raw dataset row counts
+ species_count | individual_count | raw_sequence_count
+---------------+------------------+--------------------
+             3 |              540 |               3240
+(1 row)
+
+2. Custom-type table row counts
+ dna_sequence_count | reference_count | genotype_count
+--------------------+-----------------+----------------
+               3240 |               9 |           1620
+(1 row)
+
+3. DNA sequence distribution by species
+ species | dna_sequences | individuals
+---------+---------------+-------------
+ fox     |           480 |         120
+ jackal  |           960 |         120
+ wolf    |          1800 |         300
+(3 rows)
+
+4. Reference coverage by species and chromosome
+ species | chromosome_region | sequence_length
+---------+-------------------+-----------------
+ fox     | 1:1-50000         |           50000
+ fox     | 2:1-30000         |           30000
+ jackal  | 1:1-20000         |           20000
+ jackal  | 2:1-16000         |           16000
+ jackal  | 3:1-12000         |           12000
+ jackal  | 4:1-8000          |            8000
+ wolf    | 1:1-40000         |           40000
+ wolf    | 2:1-30000         |           30000
+ wolf    | 3:1-20000         |           20000
+(9 rows)
+
+5. Genotype distribution by species and chromosome
+ species | chromosome_region | genotype_count
+---------+-------------------+----------------
+ fox     | 1:1-50000         |            120
+ fox     | 2:1-30000         |            120
+ jackal  | 1:1-20000         |            120
+ jackal  | 2:1-16000         |            120
+ jackal  | 3:1-12000         |            120
+ jackal  | 4:1-8000          |            120
+ wolf    | 1:1-40000         |            300
+ wolf    | 2:1-30000         |            300
+ wolf    | 3:1-20000         |            300
+(9 rows)
+
+6. Check for missing or duplicate DNA copies
+ invalid_individual_chromosome_pairs
+-------------------------------------
+                                   0
+(1 row)
+
+7. Check genotype count per individual/chromosome
+ missing_or_duplicate_genotypes
+--------------------------------
+                              0
+(1 row)
+
+8. Check DNA values against original raw sequences
+ compared_sequences | mismatched_sequences
+--------------------+----------------------
+               3240 |                    0
+(1 row)
+
+Large DNA access benchmark
+==========================
+SELECT 1
+                                                 QUERY PLAN
+-------------------------------------------------------------------------------------------------------------
+ Seq Scan on dna_performance  (cost=0.00..27.00 rows=1360 width=4) (actual time=0.003..0.003 rows=1 loops=1)
+   Buffers: local hit=1
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.030 ms
+ Execution Time: 0.015 ms
+(6 rows)
+
+                                                  QUERY PLAN
+--------------------------------------------------------------------------------------------------------------
+ Seq Scan on dna_performance  (cost=0.00..27.00 rows=1360 width=32) (actual time=0.015..0.015 rows=1 loops=1)
+   Buffers: shared hit=22, local hit=8
+ Planning Time: 0.004 ms
+ Execution Time: 0.019 ms
+(4 rows)
+
+                                                 QUERY PLAN
+-------------------------------------------------------------------------------------------------------------
+ Seq Scan on dna_performance  (cost=0.00..33.80 rows=1360 width=4) (actual time=4.209..4.209 rows=1 loops=1)
+   Buffers: local hit=636
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.008 ms
+ Execution Time: 4.215 ms
+(6 rows)
+
+Parallel reference aggregation
+==============================
+SELECT 20000
+ANALYZE
+SET
+SELECT 1
+SET
+SET
+SET
+SET
+                                                                       QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=2942.54..2942.55 rows=1 width=32) (actual time=5.447..6.447 rows=1 loops=1)
+   Buffers: shared hit=2880
+   ->  Gather  (cost=2942.50..2942.51 rows=4 width=32) (actual time=5.270..6.391 rows=5 loops=1)
+         Workers Planned: 4
+         Workers Launched: 4
+         Buffers: shared hit=2880
+         ->  Partial Aggregate  (cost=2942.50..2942.51 rows=1 width=32) (actual time=3.993..3.993 rows=1 loops=5)
+               Buffers: shared hit=2880
+               ->  Parallel Seq Scan on parallel_reference_test  (cost=0.00..2930.00 rows=5000 width=1016) (actual time=0.003..0.649 rows=4000 loops=5)
+                     Buffers: shared hit=2880
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.019 ms
+ Execution Time: 6.463 ms
+(14 rows)
+
+DO
+DROP TABLE
+RESET
+RESET
+RESET
+RESET

@@ -1,33 +1,32 @@
 Q1: Find wolves carrying the specified genotype pattern
 CREATE INDEX
-psql:/tmp/population_genomics_dataset/q1.sql:5: NOTICE:  relation "individual_genotype_gt_gin" already exists, skipping
 ANALYZE
 Sequential scan plan
 SET
 SET
 SET
-                                                                       QUERY PLAN
----------------------------------------------------------------------------------------------------------------------------------------------------------
- Aggregate  (cost=249.92..249.93 rows=1 width=8) (actual time=3.157..3.158 rows=1 loops=1)
-   Buffers: shared hit=263
-   ->  Hash Join  (cost=13.50..249.91 rows=2 width=0) (actual time=0.100..3.154 rows=48 loops=1)
+                                                             QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=249.92..249.93 rows=1 width=8) (actual time=2.001..2.002 rows=1 loops=1)
+   Buffers: shared hit=240
+   ->  Hash Join  (cost=13.50..249.91 rows=2 width=0) (actual time=0.675..2.000 rows=6 loops=1)
          Hash Cond: (g.ind_id = i.id)
-         Buffers: shared hit=263
-         ->  Seq Scan on individual_genotype g  (cost=0.00..236.40 rows=4 width=4) (actual time=0.031..3.077 rows=48 loops=1)
-               Filter: ((gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype) AND ((region(gt))::text = '1:1-40000'::text))
-               Rows Removed by Filter: 1572
-               Buffers: shared hit=260
-         ->  Hash  (cost=9.75..9.75 rows=300 width=4) (actual time=0.056..0.057 rows=300 loops=1)
+         Buffers: shared hit=240
+         ->  Seq Scan on individual_genotype g  (cost=0.00..236.40 rows=4 width=4) (actual time=0.641..1.965 rows=6 loops=1)
+               Filter: ((gt @> '2:16002-16028 1?????1???????1???????????1'::genotype) AND ((region(gt))::text = '2:1-30000'::text))
+               Rows Removed by Filter: 1614
+               Buffers: shared hit=237
+         ->  Hash  (cost=9.75..9.75 rows=300 width=4) (actual time=0.032..0.032 rows=300 loops=1)
                Buckets: 1024  Batches: 1  Memory Usage: 19kB
                Buffers: shared hit=3
-               ->  Seq Scan on individual i  (cost=0.00..9.75 rows=300 width=4) (actual time=0.003..0.031 rows=300 loops=1)
+               ->  Seq Scan on individual i  (cost=0.00..9.75 rows=300 width=4) (actual time=0.002..0.020 rows=300 loops=1)
                      Filter: (species = 1)
                      Rows Removed by Filter: 240
                      Buffers: shared hit=3
  Planning:
-   Buffers: shared hit=144
- Planning Time: 0.220 ms
- Execution Time: 3.188 ms
+   Buffers: shared hit=137 read=5 written=5
+ Planning Time: 0.180 ms
+ Execution Time: 2.020 ms
 (20 rows)
 
 GIN index plan
@@ -35,35 +34,39 @@ SET
 SET
 SET
                                                                     QUERY PLAN
----------------------------------------------------------------------------------------------------------------------------------------------------
- Aggregate  (cost=262.29..262.30 rows=1 width=8) (actual time=0.316..0.317 rows=1 loops=1)
-   Buffers: shared hit=174
-   ->  Nested Loop  (cost=17.14..262.29 rows=2 width=0) (actual time=0.029..0.313 rows=48 loops=1)
-         Buffers: shared hit=174
-         ->  Bitmap Heap Scan on individual_genotype g  (cost=16.87..237.07 rows=4 width=4) (actual time=0.024..0.280 rows=48 loops=1)
-               Recheck Cond: (gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype)
-               Rows Removed by Index Recheck: 4
-               Filter: ((region(gt))::text = '1:1-40000'::text)
-               Heap Blocks: exact=27
-               Buffers: shared hit=30
-               ->  Bitmap Index Scan on individual_genotype_gt_gin  (cost=0.00..16.87 rows=810 width=0) (actual time=0.013..0.013 rows=52 loops=1)
-                     Index Cond: (gt @> '1:1001-1050 0000000000000010000000000000000000000000000000?000'::genotype)
-                     Buffers: shared hit=3
-         ->  Index Scan using individual_pkey on individual i  (cost=0.28..6.30 rows=1 width=4) (actual time=0.001..0.001 rows=1 loops=48)
+--------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=288.37..288.38 rows=1 width=8) (actual time=0.030..0.030 rows=1 loops=1)
+   Buffers: shared hit=33
+   ->  Nested Loop  (cost=43.22..288.37 rows=2 width=0) (actual time=0.012..0.030 rows=6 loops=1)
+         Buffers: shared hit=33
+         ->  Bitmap Heap Scan on individual_genotype g  (cost=42.95..263.15 rows=4 width=4) (actual time=0.010..0.025 rows=6 loops=1)
+               Recheck Cond: (gt @> '2:16002-16028 1?????1???????1???????????1'::genotype)
+               Filter: ((region(gt))::text = '2:1-30000'::text)
+               Heap Blocks: exact=6
+               Buffers: shared hit=15
+               ->  Bitmap Index Scan on individual_genotype_gt_gin  (cost=0.00..42.95 rows=810 width=0) (actual time=0.006..0.006 rows=6 loops=1)
+                     Index Cond: (gt @> '2:16002-16028 1?????1???????1???????????1'::genotype)
+                     Buffers: shared hit=9
+         ->  Index Scan using individual_pkey on individual i  (cost=0.28..6.30 rows=1 width=4) (actual time=0.001..0.001 rows=1 loops=6)
                Index Cond: (id = g.ind_id)
                Filter: (species = 1)
-               Buffers: shared hit=144
+               Buffers: shared hit=18
  Planning:
    Buffers: shared hit=7
- Planning Time: 0.072 ms
- Execution Time: 0.348 ms
-(21 rows)
+ Planning Time: 0.035 ms
+ Execution Time: 0.038 ms
+(20 rows)
 
-Final matching count
+Matching wolf IDs
 RESET
 RESET
 RESET
- matching_wolves
------------------
-              48
-(1 row)
+ matching_wolf
+---------------
+            12
+            34
+            77
+           121
+           182
+           255
+(6 rows)
