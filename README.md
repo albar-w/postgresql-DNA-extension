@@ -24,7 +24,7 @@ A GIN operator class supports indexed genotype pattern containment using `@>`.
 ## 2. Repository structure
 
 ```text
-Population_Genomics/
+postgresql-DNA-extension/
 ├── .gitignore
 ├── Makefile
 ├── population_genomics.control
@@ -46,7 +46,9 @@ Population_Genomics/
 │   ├── individual.csv
 │   └── raw_seq.tsv.gz
 ├── tests/
-│   └── test_population_genomics.sql
+│   ├── test_population_genomics.sql
+│   ├── dna_performance.sql
+│   └── parallel_reference.sql
 ├── queries/
 │   ├── q1.sql
 │   ├── q2.sql
@@ -140,7 +142,7 @@ Represents a chromosome interval using the format:
 
     chromosome:start-end
 
-Coordinates are inclusive. The type provides constructors, accessors, text and binary I/O, equality, overlap (`&&`), containment (`@>`), and contained-by (`<@`) operations.
+Coordinates start at 1 and both endpoints are included. A single position can be written as `2:7` or `2:7-7`. The type provides constructors, accessors, text and binary I/O, equality, overlap (`&&`), containment (`@>`), and contained-by (`<@`) operations.
 
 ### 6.2 `dna`
 
@@ -155,7 +157,7 @@ Supported operations include:
 
 DNA bases are stored in uppercase. Supported symbols are `A`, `C`, `G`, `T`, and `N`.
 
-The implementation uses PostgreSQL TOAST-aware storage and slicing so that operations such as length and substring do not require unnecessary full-value materialization.
+The length is obtained from the stored size. For a substring, only the header and requested bases are read using TOAST slices.
 
 ### 6.3 `genotype`
 
@@ -180,7 +182,7 @@ Supported operations include:
 
 For pattern containment, `?` is a wildcard. Concrete pattern values must match the corresponding stored genotype values.
 
-The GIN operator class indexes concrete genotype values by genomic position. Its consistent function rechecks candidate matches to preserve correctness.
+Genotype values of `1` and `2` are indexed by chromosome and position. Candidate rows are checked again with `@>` to account for zeros, region boundaries and hash collisions. For patterns containing only `0` and `?`, all index entries are considered, including rows without indexed mutations.
 
 
 
@@ -228,7 +230,7 @@ The suite checks:
 - Genetic distance calculations
 - GIN index creation and query correctness
 
-The test script stops on the first SQL error. The complete functional test suite passed in the recorded test run.
+The test script stops on the first SQL error. The recorded run includes 18 passing checks.
 
 ## 9. Query experiments
 
@@ -242,27 +244,34 @@ The five SQL workloads are in `queries/`. Their execution plans and results are 
 | Q4 | Individuals with the highest proportion of unknown genotype positions |
 | Q5 | Storage comparison between custom DNA/genotype types and text representations |
 
-### Validated results
+### Results
 
-The corrected working tree was built and tested on PostgreSQL 16 in the `postgres:16-bookworm` Docker image on 2026-11-16. Logs are saved in `results/`.
+The execution plans and query outputs are provided in `results/q1_execution.txt` through `results/q5_execution.txt`. Additional test outputs are collected in `results/test_results.txt`.
 
-- All 18 functional assertions passed, including single-position region syntax and zero-only/wildcard-only GIN searches. The wildcard test plan confirms a Bitmap Index Scan.
-- Dataset validation found 3,240 DNA sequences, 9 references and 1,620 genotypes, with no reported missing/duplicate pairs or DNA mismatches.
-- Q1 searches genotype 1 at chromosome 2 positions 16002, 16008, 16016 and 16028. Matching wolves: 12, 34, 77, 121, 182 and 255. Sequential execution took 2.020 ms versus 0.038 ms with a forced GIN plan in this single run. Planner settings deliberately select each access method; this is not a repeated benchmark.
-- Q2 found wolves 7, 26 and 55 closest to wolf 1; all are in group 1.
-- Q3 materializes each result under its own parallelism settings. All 9 references agree. Serial execution took 207.661 ms and parallel execution 201.553 ms. The dataset plan parallelizes scans/joins, not the aggregate itself.
-- A separate 20,000-row synthetic reference test shows Partial Aggregate, Gather and Finalize Aggregate with 4 workers launched. Its output equals the serial result (`results/test_results.txt`).
-- On a stored five-million-base DNA value, length took 0.015 ms, a ten-base substring 0.019 ms, and length after text conversion 4.215 ms (`results/test_results.txt`).
-- Q4 identifies wolves 40–44 as having the highest unknown proportions; all belong to group 1. This observation does not establish causality.
-- Q5 reports the measured storage sizes. RLE benefits long identical runs; frequently alternating values can require more run records and lose that advantage. DNA uses one byte per base and its storage is close to its text size; it is not bit-packed.
+| Query | Result |
+|---|---|
+| Q1 | The four mutations at chromosome 2 positions 16002, 16008, 16016 and 16028 were found in wolves 12, 34, 77, 121, 182 and 255. |
+| Q2 | Wolves 7, 26 and 55 were ranked closest to wolf 1. All three belong to group 1. |
+| Q3 | The nine references produced under serial and parallel settings were identical. |
+| Q4 | The highest proportions of unknown positions were found in wolves 40–44, all in group 1. |
+| Q5 | Genotype storage was reduced by long runs of repeated values. DNA storage remained close to its text representation. |
 
-Run `tests/dna_performance.sql` and `tests/parallel_reference.sql` separately after the functional suite for the additional experiments. Each script is intended for a fresh session in the test database.
+For Q1, execution took 2.020 ms with a sequential scan and 0.038 ms with GIN. The planner settings were changed to compare the two access methods. For Q3, the recorded times were 207.661 ms and 201.553 ms. These are single-run measurements and depend on the database configuration and cache state.
 
-Execution times are environment-dependent. The saved result files contain the detailed plans, buffer statistics, and query outputs.
+In the dataset Q3 plan, scans and joins were parallelized, while the reference aggregate was evaluated above `Gather`. Partial aggregation was checked separately on 20,000 sequences: `Partial Aggregate` and `Finalize Aggregate` were used, four workers were launched, and the result matched the serial calculation.
 
-`pg_column_size` measures datum size, not complete table or index overhead.
+All 18 functional checks passed. Data validation reported 3,240 DNA sequences, nine references and 1,620 genotypes, with no missing or duplicate genotype records and no differences from the raw DNA sequences.
 
+For a stored sequence of five million bases, `length` took 0.015 ms and a ten-base `substr` took 0.019 ms. Converting the sequence to text before calculating its length took 4.215 ms.
 
+The additional experiments can be run in separate database sessions:
+
+```bash
+psql -v ON_ERROR_STOP=1 -d population_genomics -f tests/dna_performance.sql
+psql -v ON_ERROR_STOP=1 -d population_genomics -f tests/parallel_reference.sql
+```
+
+RLE is effective when identical values occur in long runs. With frequent changes between values, the run records can cost more space than the values themselves. DNA is stored using one byte per base. The sizes reported by `pg_column_size` exclude table and index overhead.
 
 ## 10. Reproducibility notes
 
@@ -272,6 +281,3 @@ Execution times are environment-dependent. The saved result files contain the de
 - Install the extension before creating the typed tables.
 - Run `sql/populate_typed.sql` only once on empty typed tables.
 - Run Q1–Q5 after the typed data has been populated.
-- The recorded benchmark times depend on hardware, PostgreSQL configuration, cache state, and planner decisions.
-- The result files document the actual recorded environment and should not be interpreted as universal performance guarantees.
-
