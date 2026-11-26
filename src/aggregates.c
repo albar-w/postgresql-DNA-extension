@@ -5,29 +5,11 @@
 #include "utils/memutils.h"
 #include "varatt.h"
 #include "dna.h"
+#include "genotype.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Keep these layouts consistent with genotype.c.
- */
-typedef struct GenotypeRun
-{
-    int32 length;
-    int32 value;
-} GenotypeRun;
-
-typedef struct Genotype
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    int32 nruns;
-    GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
-} Genotype;
 
 /*
  * Four counters per genomic position:
@@ -508,77 +490,6 @@ PG_FUNCTION_INFO_V1(genetic_distance_deserialize);
 
 
 /*
- * Validate a genotype datum before reading its RLE runs.
- */
-static void
-genetic_distance_validate_genotype(const Genotype *genotype)
-{
-    Size expected_size;
-    int64 expected_length;
-    int64 total_length = 0;
-    int32 i;
-
-    if (VARSIZE(genotype) < offsetof(Genotype, runs))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype datum header")));
-
-    if (genotype->chrom <= 0 ||
-        genotype->start <= 0 ||
-        genotype->end < genotype->start ||
-        genotype->nruns <= 0)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype metadata")));
-
-    if ((Size) genotype->nruns >
-        (MaxAllocSize - offsetof(Genotype, runs)) /
-        sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype run count")));
-
-    expected_size = offsetof(Genotype, runs) +
-                    (Size) genotype->nruns * sizeof(GenotypeRun);
-
-    if (VARSIZE(genotype) != expected_size)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("incorrect genotype datum size")));
-
-    expected_length = (int64) genotype->end - genotype->start + 1;
-
-    for (i = 0; i < genotype->nruns; i++)
-    {
-        const GenotypeRun *run = &genotype->runs[i];
-
-        if (run->length <= 0 || run->value < 0 || run->value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid genotype run")));
-
-        if (i > 0 &&
-            run->value == genotype->runs[i - 1].value)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("non-canonical genotype: adjacent runs have equal values")));
-
-        total_length += run->length;
-
-        if (total_length > expected_length)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("genotype runs exceed genomic region length")));
-    }
-
-    if (total_length != expected_length)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("genotype runs do not cover the genomic region")));
-}
-
-
-/*
  * Transition function.
  *
  * Compare two genotypes from one chromosome/region pair using RLE.
@@ -611,8 +522,8 @@ genetic_distance_transfn(PG_FUNCTION_ARGS)
     g1 = (Genotype *) PG_GETARG_VARLENA_P(1);
     g2 = (Genotype *) PG_GETARG_VARLENA_P(2);
 
-    genetic_distance_validate_genotype(g1);
-    genetic_distance_validate_genotype(g2);
+    genotype_validate(g1);
+    genotype_validate(g2);
 
     if (g1->chrom != g2->chrom ||
         g1->start != g2->start ||

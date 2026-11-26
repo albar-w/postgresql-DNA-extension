@@ -1,4 +1,5 @@
 #include "postgres.h"
+#include "access/detoast.h"
 #include "varatt.h"
 #include "utils/memutils.h"
 #include "fmgr.h"
@@ -10,44 +11,12 @@
 #include "access/stratnum.h"
 #include "dna.h"
 #include "genomic_region.h"
+#include "genotype.h"
 
 #include <ctype.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Each run stores:
- *     length : number of consecutive positions
- *     value  : 0, 1, 2, or 3 (where 3 represents '?')
- *
- * Two int32 fields give each run a predictable 8-byte layout.
- */
-typedef struct GenotypeRun
-{
-    int32 length;
-    int32 value;
-} GenotypeRun;
-
-/*
- * Variable-length genotype representation.
- *
- * vl_len_ : PostgreSQL varlena header
- * chrom   : chromosome number
- * start   : inclusive genomic start
- * end     : inclusive genomic end
- * nruns   : number of RLE runs
- * runs    : consecutive genotype values
- */
-typedef struct Genotype
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    int32 nruns;
-    GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
-} Genotype;
 
 PG_FUNCTION_INFO_V1(genotype_in);
 PG_FUNCTION_INFO_V1(genotype_from_dna);
@@ -133,6 +102,104 @@ genotype_region_length(int32 chrom, int32 start, int32 end)
                  errmsg("genotype region is too large")));
 
     return length;
+}
+
+static int64
+genotype_validate_metadata(const Genotype *genotype, Size total_size)
+{
+    Size expected_size;
+
+    if (total_size < offsetof(Genotype, runs))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype datum header")));
+
+    if (genotype->chrom <= 0 ||
+        genotype->start <= 0 ||
+        genotype->end < genotype->start ||
+        genotype->nruns <= 0)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype metadata")));
+
+    if ((Size) genotype->nruns >
+        (MaxAllocSize - offsetof(Genotype, runs)) /
+        sizeof(GenotypeRun))
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid genotype run count")));
+
+    expected_size = offsetof(Genotype, runs) +
+                    (Size) genotype->nruns * sizeof(GenotypeRun);
+
+    if (total_size != expected_size)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("incorrect genotype datum size")));
+
+    return (int64) genotype->end - genotype->start + 1;
+}
+
+void
+genotype_validate(const Genotype *genotype)
+{
+    int64 expected_length;
+    int64 total_length = 0;
+    int32 i;
+
+    expected_length = genotype_validate_metadata(
+        genotype, (Size) VARSIZE(genotype));
+
+    for (i = 0; i < genotype->nruns; i++)
+    {
+        const GenotypeRun *run = &genotype->runs[i];
+
+        if (run->length <= 0 || run->value < 0 || run->value > 3)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("invalid genotype run")));
+
+        if (i > 0 &&
+            run->value == genotype->runs[i - 1].value)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("non-canonical genotype: adjacent runs have equal values")));
+
+        total_length += run->length;
+
+        if (total_length > expected_length)
+            ereport(ERROR,
+                    (errcode(ERRCODE_DATA_CORRUPTED),
+                     errmsg("genotype runs exceed genomic region length")));
+    }
+
+    if (total_length != expected_length)
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("genotype runs do not cover the genomic region")));
+}
+
+static Genotype *
+genotype_metadata_slice(Datum datum)
+{
+    Size metadata_size = offsetof(Genotype, runs) - VARHDRSZ;
+    Genotype *header;
+
+    header = (Genotype *) PG_DETOAST_DATUM_SLICE(
+        datum, 0, (int32) metadata_size);
+
+    if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
+    {
+        pfree(header);
+
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("unexpected genotype metadata size")));
+    }
+
+    genotype_validate_metadata(header, toast_raw_datum_size(datum));
+
+    return header;
 }
 
 /*
@@ -354,6 +421,9 @@ genotype_in(PG_FUNCTION_ARGS)
         sequence,
         sequence_length);
 
+    pfree(region);
+    pfree(copy);
+
     PG_RETURN_POINTER(result);
 }
 
@@ -362,13 +432,24 @@ Datum
 genotype_out(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
-    int64 sequence_length =
-        (int64) genotype->end - genotype->start + 1;
-    Size output_size = (Size) sequence_length + 64;
-    char *output = (char *) palloc(output_size);
+    int64 sequence_length;
+    Size output_size;
+    char *output;
     char *cursor;
     int32 i;
 
+    genotype_validate(genotype);
+
+    sequence_length =
+        (int64) genotype->end - genotype->start + 1;
+
+    if ((Size) sequence_length > MaxAllocSize - 64)
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("genotype text representation is too large")));
+
+    output_size = (Size) sequence_length + 64;
+    output = (char *) palloc(output_size);
     cursor = output;
 
     cursor += sprintf(cursor, "%d:%d-%d ",
@@ -452,6 +533,8 @@ genotype_recv(PG_FUNCTION_ARGS)
     result = genotype_make_runs(
         chrom, start, end, nruns, runs);
 
+    pfree(runs);
+
     PG_RETURN_POINTER(result);
 }
 
@@ -462,6 +545,8 @@ genotype_send(PG_FUNCTION_ARGS)
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     StringInfoData buffer;
     int32 i;
+
+    genotype_validate(genotype);
 
     pq_begintypsend(&buffer);
 
@@ -490,20 +575,19 @@ genotype_send(PG_FUNCTION_ARGS)
 Datum
 genotype_region(PG_FUNCTION_ARGS)
 {
-    Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
-    char *region_text;
+    Datum datum = PG_GETARG_DATUM(0);
+    Genotype *header;
     Datum result;
 
-    region_text = psprintf("%d:%d-%d",
-                           genotype->chrom,
-                           genotype->start,
-                           genotype->end);
+    header = genotype_metadata_slice(datum);
 
-    result = DirectFunctionCall1(
-        genomic_region_in,
-        CStringGetDatum(region_text));
+    result = DirectFunctionCall3(
+        genomic_region_constructor,
+        Int32GetDatum(header->chrom),
+        Int32GetDatum(header->start),
+        Int32GetDatum(header->end));
 
-    PG_FREE_IF_COPY(genotype, 0);
+    pfree(header);
 
     PG_RETURN_DATUM(result);
 }
@@ -517,15 +601,16 @@ genotype_region(PG_FUNCTION_ARGS)
 Datum
 genotype_length(PG_FUNCTION_ARGS)
 {
-    Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
+    Datum datum = PG_GETARG_DATUM(0);
+    Genotype *header = genotype_metadata_slice(datum);
     int64 result;
 
     result = genotype_region_length(
-        genotype->chrom,
-        genotype->start,
-        genotype->end);
+        header->chrom,
+        header->start,
+        header->end);
 
-    PG_FREE_IF_COPY(genotype, 0);
+    pfree(header);
 
     PG_RETURN_INT32((int32) result);
 }
@@ -548,6 +633,8 @@ genotype_get(PG_FUNCTION_ARGS)
     int64 offset;
     int64 cumulative = 0;
     int32 i;
+
+    genotype_validate(genotype);
 
     if (position < genotype->start || position > genotype->end)
         ereport(ERROR,
@@ -601,6 +688,8 @@ genotype_substr(PG_FUNCTION_ARGS)
     int32 i;
     GenotypeRun *slice_runs;
     Genotype *result;
+
+    genotype_validate(genotype);
 
     if (requested->chrom != genotype->chrom ||
         requested->start < genotype->start ||
@@ -671,6 +760,8 @@ genotype_counts(PG_FUNCTION_ARGS)
     ArrayType *result;
     int32 i;
 
+    genotype_validate(genotype);
+
     for (i = 0; i < genotype->nruns; i++)
     {
         int32 value = genotype->runs[i].value;
@@ -726,6 +817,9 @@ genotype_contains(PG_FUNCTION_ARGS)
     int64 skip;
     int64 genotype_run_offset = 0;
     bool matches = true;
+
+    genotype_validate(genotype);
+    genotype_validate(pattern);
 
     /* The pattern must be on the same chromosome and contained. */
     if (pattern->chrom != genotype->chrom ||
@@ -871,10 +965,13 @@ genotype_gin_extract_value(PG_FUNCTION_ARGS)
 
     Datum *entries;
     int64 key_count = 0;
-    int64 position = genotype->start;
+    int64 position;
     int32 i;
     int64 output_index = 0;
 
+    genotype_validate(genotype);
+
+    position = genotype->start;
     *nkeys = 0;
 
     for (i = 0; i < genotype->nruns; i++)
@@ -960,7 +1057,7 @@ genotype_gin_extract_query(PG_FUNCTION_ARGS)
     StrategyNumber strategy = PG_GETARG_UINT16(2);
     int32 i;
     int64 key_count = 0;
-    int64 position = pattern->start;
+    int64 position;
     int64 output_index = 0;
     Datum *entries;
 
@@ -968,6 +1065,10 @@ genotype_gin_extract_query(PG_FUNCTION_ARGS)
     Pointer **extra_data = (Pointer **) PG_GETARG_POINTER(4);
     bool **null_flags = (bool **) PG_GETARG_POINTER(5);
     int32 *search_mode = (int32 *) PG_GETARG_POINTER(6);
+
+    genotype_validate(pattern);
+
+    position = pattern->start;
 
     if (strategy != 1)
         ereport(ERROR,
