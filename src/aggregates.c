@@ -4,23 +4,11 @@
 #include "libpq/pqformat.h"
 #include "utils/memutils.h"
 #include "varatt.h"
+#include "dna.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Keep this layout consistent with dna.c.
- */
-typedef struct Dna
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    char letters[FLEXIBLE_ARRAY_MEMBER];
-} Dna;
-
 
 /*
  * Keep these layouts consistent with genotype.c.
@@ -189,7 +177,7 @@ reference_transfn(PG_FUNCTION_ARGS)
         PG_RETURN_POINTER(state);
     }
 
-    dna = (Dna *) PG_GETARG_VARLENA_P(1);
+    dna = PG_GETARG_DNA_P(1);
 
     if (VARSIZE(dna) < offsetof(Dna, letters))
         ereport(ERROR,
@@ -371,7 +359,7 @@ reference_final(PG_FUNCTION_ARGS)
         }
     }
 
-    PG_RETURN_POINTER(result);
+    PG_RETURN_DNA_P(result);
 }
 
 /*

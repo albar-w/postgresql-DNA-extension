@@ -3,47 +3,15 @@
 #include "fmgr.h"
 #include "libpq/pqformat.h"
 #include "utils/builtins.h"
+#include "utils/memutils.h"
 #include "varatt.h"
+#include "dna.h"
+#include "genomic_region.h"
 
 #include <ctype.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-
-/*
- * The genomic_region type is represented by three int32 values.
- * This layout must remain consistent with genomic_region.c.
- */
-typedef struct GenomicRegion
-{
-    int32 chrom;
-    int32 start;
-    int32 end;
-} GenomicRegion;
-
-/*
- * Variable-length DNA representation.
- *
- * vl_len_ : PostgreSQL varlena header
- * chrom   : chromosome number
- * start   : inclusive genomic start position
- * end     : inclusive genomic end position
- * letters : DNA sequence, stored in uppercase
- */
-typedef struct Dna
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    char letters[FLEXIBLE_ARRAY_MEMBER];
-} Dna;
-
-/* Functions implemented in genomic_region.c. */
-extern Datum genomic_region_in(PG_FUNCTION_ARGS);
-extern Datum genomic_region_out(PG_FUNCTION_ARGS);
-extern Datum genomic_region_constructor(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(dna_in);
 PG_FUNCTION_INFO_V1(dna_out);
@@ -58,7 +26,18 @@ PG_FUNCTION_INFO_V1(dna_substr);
 static int32
 dna_sequence_length(const Dna *dna)
 {
-    return VARSIZE(dna) - offsetof(Dna, letters);
+    Size total_size = VARSIZE(dna);
+    Size metadata_size = offsetof(Dna, letters);
+
+    if (total_size < metadata_size ||
+        total_size - metadata_size > INT32_MAX)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("invalid DNA datum size")));
+    }
+
+    return (int32) (total_size - metadata_size);
 }
 
 /*
@@ -82,6 +61,28 @@ dna_raw_sequence_length(Datum datum)
     }
 
     return (int32) (raw_size - metadata_size);
+}
+
+/* Fetch and validate the fixed-size metadata prefix of a DNA value. */
+static Dna *
+dna_metadata_slice(Datum datum)
+{
+    Size metadata_size = offsetof(Dna, letters) - VARHDRSZ;
+    Dna *header;
+
+    header = (Dna *) PG_DETOAST_DATUM_SLICE(
+        datum, 0, (int32) metadata_size);
+
+    if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
+    {
+        pfree(header);
+
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("unexpected DNA metadata size")));
+    }
+
+    return header;
 }
 
 /* Validate and uppercase a DNA sequence in place. */
@@ -116,11 +117,28 @@ dna_make(int32 chrom, int32 start, int32 end,
     Dna *result;
     int64 expected_length;
 
-    if (chrom <= 0 || start <= 0 || end < start)
+    if (chrom <= 0)
     {
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("invalid genomic region for DNA sequence")));
+                errmsg("chromosome number must be positive"),
+                errdetail("Received chromosome number %d.", chrom)));
+    }
+
+    if (start <= 0)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("start coordinate must be positive"),
+                errdetail("Received start coordinate %d.", start)));
+    }
+
+    if (end < start)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("end coordinate must be at least the start coordinate"),
+                errdetail("Received start %d and end %d.", start, end)));
     }
 
     expected_length = (int64) end - (int64) start + 1;
@@ -136,6 +154,14 @@ dna_make(int32 chrom, int32 start, int32 end,
     }
 
     total_size = offsetof(Dna, letters) + len;
+
+    if (!AllocSizeIsValid(total_size))
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                 errmsg("DNA sequence is too large")));
+    }
+
     result = (Dna *) palloc(total_size);
 
     SET_VARSIZE(result, total_size);
@@ -161,23 +187,24 @@ Datum
 dna_in(PG_FUNCTION_ARGS)
 {
     char *input = PG_GETARG_CSTRING(0);
+    const char *region_start;
+    const char *separator;
+    const char *letters;
+    const char *sequence_end;
     char *region_text;
-    char *letters;
-    char *separator;
-    char *sequence_end;
     int32 len;
     Datum region_datum;
     GenomicRegion *region;
     Dna *result;
 
-    region_text = pstrdup(input);
+    region_start = input;
 
     /* Skip leading whitespace. */
-    while (*region_text && isspace((unsigned char) *region_text))
-        region_text++;
+    while (*region_start && isspace((unsigned char) *region_start))
+        region_start++;
 
     /* Find the whitespace separating the region and sequence. */
-    separator = region_text;
+    separator = region_start;
 
     while (*separator && !isspace((unsigned char) *separator))
         separator++;
@@ -190,7 +217,7 @@ dna_in(PG_FUNCTION_ARGS)
                  errdetail("Expected format: chromosome:start-end SEQUENCE.")));
     }
 
-    *separator = '\0';
+    region_text = pnstrdup(region_start, separator - region_start);
     letters = separator + 1;
 
     /* Skip whitespace before the sequence. */
@@ -204,9 +231,7 @@ dna_in(PG_FUNCTION_ARGS)
            isspace((unsigned char) sequence_end[-1]))
         sequence_end--;
 
-    *sequence_end = '\0';
-
-    len = (int32) strlen(letters);
+    len = (int32) (sequence_end - letters);
 
     if (len == 0)
     {
@@ -220,19 +245,22 @@ dna_in(PG_FUNCTION_ARGS)
         genomic_region_in,
         CStringGetDatum(region_text));
 
-    region = (GenomicRegion *) DatumGetPointer(region_datum);
+    region = DatumGetGenomicRegionP(region_datum);
 
     result = dna_make(region->chrom, region->start, region->end,
                       letters, len);
 
-    PG_RETURN_POINTER(result);
+    pfree(region);
+    pfree(region_text);
+
+    PG_RETURN_DNA_P(result);
 }
 
 /* Convert a DNA value to its canonical text representation. */
 Datum
 dna_out(PG_FUNCTION_ARGS)
 {
-    Dna *dna = (Dna *) PG_GETARG_VARLENA_P(0);
+    Dna *dna = PG_GETARG_DNA_P(0);
     int32 len = dna_sequence_length(dna);
     char *result;
 
@@ -263,7 +291,7 @@ dna_recv(PG_FUNCTION_ARGS)
     int32 start;
     int32 end;
     int32 len;
-    char *letters;
+    const char *letters;
     Dna *result;
 
     chrom = pq_getmsgint(buf, 4);
@@ -279,20 +307,19 @@ dna_recv(PG_FUNCTION_ARGS)
                  errmsg("empty DNA sequence in binary input")));
     }
 
-    letters = (char *) palloc(len);
-    pq_copymsgbytes(buf, letters, len);
+    letters = pq_getmsgbytes(buf, len);
     pq_getmsgend(buf);
 
     result = dna_make(chrom, start, end, letters, len);
 
-    PG_RETURN_POINTER(result);
+    PG_RETURN_DNA_P(result);
 }
 
 /* Convert a DNA value to binary representation. */
 Datum
 dna_send(PG_FUNCTION_ARGS)
 {
-    Dna *dna = (Dna *) PG_GETARG_VARLENA_P(0);
+    Dna *dna = PG_GETARG_DNA_P(0);
     int32 len = dna_sequence_length(dna);
     StringInfoData buf;
 
@@ -312,8 +339,7 @@ dna_send(PG_FUNCTION_ARGS)
 Datum
 dna_constructor(PG_FUNCTION_ARGS)
 {
-    GenomicRegion *region =
-        (GenomicRegion *) PG_GETARG_POINTER(0);
+    GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     text *sequence_text = PG_GETARG_TEXT_PP(1);
     int32 len = VARSIZE_ANY_EXHDR(sequence_text);
     char *letters = VARDATA_ANY(sequence_text);
@@ -322,7 +348,9 @@ dna_constructor(PG_FUNCTION_ARGS)
     result = dna_make(region->chrom, region->start, region->end,
                       letters, len);
 
-    PG_RETURN_POINTER(result);
+    PG_FREE_IF_COPY(sequence_text, 1);
+
+    PG_RETURN_DNA_P(result);
 }
 
 /* Return the genomic region associated with a DNA value. */
@@ -333,9 +361,7 @@ dna_region(PG_FUNCTION_ARGS)
     Dna *header;
     Datum result;
 
-    /* Fetch only the varlena header and genomic metadata. */
-    header = (Dna *) PG_DETOAST_DATUM_SLICE(
-        datum, 0, offsetof(Dna, letters));
+    header = dna_metadata_slice(datum);
 
     result = DirectFunctionCall3(
         genomic_region_constructor,
@@ -369,8 +395,7 @@ Datum
 dna_substr(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
-    GenomicRegion *requested =
-        (GenomicRegion *) PG_GETARG_POINTER(1);
+    GenomicRegion *requested = PG_GETARG_GENOMIC_REGION_P(1);
 
     Dna *header;
     struct varlena *sequence_slice;
@@ -383,21 +408,44 @@ dna_substr(PG_FUNCTION_ARGS)
      * Read only the metadata first. The complete sequence is not
      * fetched just to validate the requested genomic coordinates.
      */
-    header = (Dna *) PG_DETOAST_DATUM_SLICE(
-        datum, 0, offsetof(Dna, letters));
+    header = dna_metadata_slice(datum);
 
     sequence_length = dna_raw_sequence_length(datum);
 
-    if (requested->chrom != header->chrom ||
-        requested->start < header->start ||
-        requested->end > header->end ||
-        requested->start > requested->end)
+    if (requested->chrom != header->chrom)
     {
-        pfree(header);
-
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("requested region is not contained in DNA sequence")));
+                 errmsg("requested chromosome does not match DNA chromosome"),
+                 errdetail("Requested chromosome is %d, but DNA chromosome is %d.",
+                           requested->chrom, header->chrom)));
+    }
+
+    if (requested->start > requested->end)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region start exceeds its end"),
+                 errdetail("Requested start is %d, but requested end is %d.",
+                           requested->start, requested->end)));
+    }
+
+    if (requested->start < header->start)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region starts before DNA sequence"),
+                 errdetail("Requested start is %d, but DNA starts at %d.",
+                           requested->start, header->start)));
+    }
+
+    if (requested->end > header->end)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region ends after DNA sequence"),
+                 errdetail("Requested end is %d, but DNA ends at %d.",
+                           requested->end, header->end)));
     }
 
     offset = (int64) requested->start - (int64) header->start;
@@ -427,6 +475,16 @@ dna_substr(PG_FUNCTION_ARGS)
         (int32) (offsetof(Dna, letters) - VARHDRSZ + offset),
         (int32) requested_length);
 
+    if ((int64) VARSIZE_ANY_EXHDR(sequence_slice) != requested_length)
+    {
+        pfree(sequence_slice);
+        pfree(header);
+
+        ereport(ERROR,
+                (errcode(ERRCODE_DATA_CORRUPTED),
+                 errmsg("unexpected DNA substring size")));
+    }
+
     result = dna_make(
         requested->chrom,
         requested->start,
@@ -437,5 +495,5 @@ dna_substr(PG_FUNCTION_ARGS)
     pfree(sequence_slice);
     pfree(header);
 
-    PG_RETURN_POINTER(result);
+    PG_RETURN_DNA_P(result);
 }

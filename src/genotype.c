@@ -8,34 +8,13 @@
 #include "catalog/pg_type_d.h"
 #include "access/gin.h"
 #include "access/stratnum.h"
+#include "dna.h"
+#include "genomic_region.h"
 
 #include <ctype.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Keep this layout consistent with genomic_region.c and dna.c.
- */
-typedef struct GenomicRegion
-{
-    int32 chrom;
-    int32 start;
-    int32 end;
-} GenomicRegion;
-
-/*
- * Keep this layout consistent with dna.c.
- * DNA sequence letters are stored in uppercase.
- */
-typedef struct Dna
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    char letters[FLEXIBLE_ARRAY_MEMBER];
-} Dna;
 
 /*
  * Each run stores:
@@ -69,8 +48,6 @@ typedef struct Genotype
     int32 nruns;
     GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
 } Genotype;
-
-extern Datum genomic_region_in(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(genotype_in);
 PG_FUNCTION_INFO_V1(genotype_from_dna);
@@ -1133,9 +1110,9 @@ genotype_gin_consistent(PG_FUNCTION_ARGS)
 Datum
 genotype_from_dna(PG_FUNCTION_ARGS)
 {
-    Dna *copy1 = (Dna *) PG_GETARG_VARLENA_P(0);
-    Dna *copy2 = (Dna *) PG_GETARG_VARLENA_P(1);
-    Dna *reference = (Dna *) PG_GETARG_VARLENA_P(2);
+    Dna *copy1 = PG_GETARG_DNA_P(0);
+    Dna *copy2 = PG_GETARG_DNA_P(1);
+    Dna *reference = PG_GETARG_DNA_P(2);
 
     int32 length1;
     int32 length2;

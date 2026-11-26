@@ -1,38 +1,14 @@
-
 #include "postgres.h"
 #include "fmgr.h"
 #include "libpq/pqformat.h"
 #include "utils/builtins.h"
+#include "genomic_region.h"
 
+#include <stdint.h>
 #include <errno.h>
-#include <limits.h>
 #include <stdlib.h>
 
 PG_MODULE_MAGIC;
-
-/*
- * Internal representation:
- * chromosome, inclusive start, inclusive end.
- */
-typedef struct GenomicRegion
-{
-    int32 chrom;
-    int32 start;
-    int32 end;
-} GenomicRegion;
-
-/* Datum conversion helpers for our pass-by-reference type. */
-#define DatumGetGenomicRegionP(X) \
-    ((GenomicRegion *) DatumGetPointer(X))
-
-#define GenomicRegionPGetDatum(X) \
-    PointerGetDatum(X)
-
-#define PG_GETARG_GENOMIC_REGION_P(n) \
-    DatumGetGenomicRegionP(PG_GETARG_DATUM(n))
-
-#define PG_RETURN_GENOMIC_REGION_P(x) \
-    return GenomicRegionPGetDatum(x)
 
 
 /* Validate a region and allocate its internal representation. */
@@ -50,6 +26,11 @@ genomic_region_make(int32 chrom, int32 start, int32 end, int sqlstate)
         ereport(ERROR,
                 (errcode(sqlstate),
                  errmsg("region start must be a positive integer")));
+
+    if (end < 1)
+        ereport(ERROR,
+                (errcode(sqlstate),
+                 errmsg("region end must be a positive integer")));
 
     if (end < start)
         ereport(ERROR,
@@ -76,9 +57,9 @@ skip_whitespace(char **str)
 }
 
 
-/* Parse a positive 32-bit integer. */
+/* Parse a 32-bit integer. */
 static int32
-parse_positive_int32(char **str)
+parse_int32(char **str)
 {
     char *endptr;
     long value;
@@ -88,11 +69,13 @@ parse_positive_int32(char **str)
     errno = 0;
     value = strtol(*str, &endptr, 10);
 
-    if (*str == endptr || errno == ERANGE ||
-        value < 1 || value > INT_MAX)
+    if (*str == endptr ||
+        errno == ERANGE ||
+        value < INT32_MIN ||
+        value > INT32_MAX)
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
-                 errmsg("invalid positive integer in genomic_region")));
+                 errmsg("invalid integer in genomic_region")));
 
     *str = endptr;
 
@@ -126,17 +109,17 @@ genomic_region_parse(char *str)
 
     char *cursor = str;
 
-    chrom = parse_positive_int32(&cursor);
+    chrom = parse_int32(&cursor);
 
     expect_character(&cursor, ':');
 
-    start = parse_positive_int32(&cursor);
+    start = parse_int32(&cursor);
 
     skip_whitespace(&cursor);
     if (*cursor == '-')
     {
         cursor++;
-        end = parse_positive_int32(&cursor);
+        end = parse_int32(&cursor);
     }
     else
         end = start;
@@ -199,8 +182,12 @@ genomic_region_cast_from_text(PG_FUNCTION_ARGS)
 {
     text *input = PG_GETARG_TEXT_PP(0);
     char *str = text_to_cstring(input);
+    GenomicRegion *region = genomic_region_parse(str);
 
-    PG_RETURN_GENOMIC_REGION_P(genomic_region_parse(str));
+    pfree(str);
+    PG_FREE_IF_COPY(input, 0);
+
+    PG_RETURN_GENOMIC_REGION_P(region);
 }
 
 
@@ -214,6 +201,7 @@ genomic_region_cast_to_text(PG_FUNCTION_ARGS)
     char *str = genomic_region_to_string(region);
     text *output = cstring_to_text(str);
 
+    pfree(str);
     PG_FREE_IF_COPY(region, 0);
 
     PG_RETURN_TEXT_P(output);
