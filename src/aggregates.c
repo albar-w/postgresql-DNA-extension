@@ -5,11 +5,21 @@
 #include "varatt.h"
 #include "dna.h"
 #include "genotype.h"
+<<<<<<< HEAD
 
+=======
+>>>>>>> albar/project-refinements
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
 
+<<<<<<< HEAD
+=======
+#define REFERENCE_STATE_MAGIC 0x52454631
+#define REFERENCE_STATE_VERSION 1
+#define GENETIC_DISTANCE_STATE_MAGIC 0x47445331
+#define GENETIC_DISTANCE_STATE_VERSION 1
+>>>>>>> albar/project-refinements
 /*
  * Four counters per genomic position:
  *   0 = A
@@ -28,17 +38,32 @@ typedef struct ReferenceState
     int64 counts[FLEXIBLE_ARRAY_MEMBER];
 } ReferenceState;
 
-#define REFERENCE_STATE_MAGIC 0x52454631
-#define REFERENCE_STATE_VERSION 1
+/*
+ * Genetic distance aggregate.
+ *
+ * The state accumulates the sum of absolute allele differences and
+ * the number of positions where both genotypes have known values.
+ * It deliberately does not store chromosome coordinates because
+ * separate input rows may represent different chromosomes.
+ */
+ typedef struct GeneticDistanceState
+ {
+     int64 difference_sum;
+     int64 known_positions;
+ } GeneticDistanceState;
 
 PG_FUNCTION_INFO_V1(reference_transfn);
 PG_FUNCTION_INFO_V1(reference_combine);
 PG_FUNCTION_INFO_V1(reference_final);
 PG_FUNCTION_INFO_V1(reference_serialize);
 PG_FUNCTION_INFO_V1(reference_deserialize);
-
-static Size
-reference_state_size(int32 sequence_length)
+PG_FUNCTION_INFO_V1(genetic_distance_transfn);
+PG_FUNCTION_INFO_V1(genetic_distance_combine);
+PG_FUNCTION_INFO_V1(genetic_distance_final);
+PG_FUNCTION_INFO_V1(genetic_distance_serialize);
+PG_FUNCTION_INFO_V1(genetic_distance_deserialize);
+ 
+static Size reference_state_size(int32 sequence_length)
 {
     Size count_size;
     Size total_size;
@@ -61,8 +86,7 @@ reference_state_size(int32 sequence_length)
     return total_size;
 }
 
-static MemoryContext
-reference_aggregate_context(FunctionCallInfo fcinfo)
+static MemoryContext reference_aggregate_context(FunctionCallInfo fcinfo)
 {
     MemoryContext context;
 
@@ -74,34 +98,21 @@ reference_aggregate_context(FunctionCallInfo fcinfo)
     return context;
 }
 
-static ReferenceState *
-reference_state_create(MemoryContext context,
-                       int32 chrom, int32 start, int32 end,
-                       int32 sequence_length)
+static ReferenceState *reference_state_create(MemoryContext context,
+    int32 chrom, int32 start, int32 end, int32 sequence_length)
 {
-    Size size;
-    ReferenceState *state;
-
-    size = reference_state_size(sequence_length);
-
-    state = MemoryContextAllocZero(context, size);
+    Size size = reference_state_size(sequence_length);
+    ReferenceState *state = MemoryContextAllocZero(context, size);
 
     state->chrom = chrom;
     state->start = start;
     state->end = end;
     state->sequence_length = sequence_length;
-
     return state;
 }
-
-static ReferenceState *
-reference_state_copy(MemoryContext context,
-                     const ReferenceState *source)
+static ReferenceState *reference_state_copy(MemoryContext context, const ReferenceState *source)
 {
-    Size size;
-    ReferenceState *copy;
-
-    size = reference_state_size(source->sequence_length);
+    Size size = reference_state_size(source->sequence_length);
     copy = MemoryContextAlloc(context, size);
 
     memcpy(copy, source, size);
@@ -109,8 +120,7 @@ reference_state_copy(MemoryContext context,
     return copy;
 }
 
-static int32
-reference_base_index(char base)
+static int32 reference_base_index(char base)
 {
     switch (base)
     {
@@ -138,8 +148,7 @@ reference_base_index(char base)
  * Transition function:
  * Add one DNA sequence to the per-position base counters.
  */
-Datum
-reference_transfn(PG_FUNCTION_ARGS)
+Datum reference_transfn(PG_FUNCTION_ARGS)
 {
     ReferenceState *state;
     Dna *dna;
@@ -158,7 +167,7 @@ reference_transfn(PG_FUNCTION_ARGS)
         PG_RETURN_POINTER(state);
     }
 
-    dna = (Dna *) PG_GETARG_VARLENA_P(1);
+    dna = PG_GETARG_DNA_P(1);
 
     if (VARSIZE(dna) < offsetof(Dna, letters))
         ereport(ERROR,
@@ -227,8 +236,7 @@ reference_transfn(PG_FUNCTION_ARGS)
  * Combine function:
  * Merge two partial aggregate states produced by parallel workers.
  */
-Datum
-reference_combine(PG_FUNCTION_ARGS)
+Datum reference_combine(PG_FUNCTION_ARGS)
 {
     ReferenceState *state1;
     ReferenceState *state2;
@@ -282,8 +290,7 @@ reference_combine(PG_FUNCTION_ARGS)
  * Ties are resolved by A, C, G, T order.
  * If all counts are zero, emit N.
  */
-Datum
-reference_final(PG_FUNCTION_ARGS)
+Datum reference_final(PG_FUNCTION_ARGS)
 {
     ReferenceState *state;
     Dna *result;
@@ -340,14 +347,13 @@ reference_final(PG_FUNCTION_ARGS)
         }
     }
 
-    PG_RETURN_POINTER(result);
+    PG_RETURN_DNA_P(result);
 }
 
 /*
  * Serialize a partial aggregate state for parallel workers.
  */
-Datum
-reference_serialize(PG_FUNCTION_ARGS)
+Datum reference_serialize(PG_FUNCTION_ARGS)
 {
     ReferenceState *state;
     StringInfoData buffer;
@@ -379,8 +385,7 @@ reference_serialize(PG_FUNCTION_ARGS)
 /*
  * Deserialize a partial aggregate state.
  */
-Datum
-reference_deserialize(PG_FUNCTION_ARGS)
+Datum reference_deserialize(PG_FUNCTION_ARGS)
 {
     bytea *serialized;
     StringInfoData buffer;
@@ -458,106 +463,9 @@ reference_deserialize(PG_FUNCTION_ARGS)
     }
 
     pq_getmsgend(&buffer);
-
     PG_FREE_IF_COPY(serialized, 0);
-
     PG_RETURN_POINTER(state);
 }
-
-/*
- * Genetic distance aggregate.
- *
- * The state accumulates the sum of absolute allele differences and
- * the number of positions where both genotypes have known values.
- * It deliberately does not store chromosome coordinates because
- * separate input rows may represent different chromosomes.
- */
-typedef struct GeneticDistanceState
-{
-    int64 difference_sum;
-    int64 known_positions;
-} GeneticDistanceState;
-
-#define GENETIC_DISTANCE_STATE_MAGIC 0x47445331
-#define GENETIC_DISTANCE_STATE_VERSION 1
-
-PG_FUNCTION_INFO_V1(genetic_distance_transfn);
-PG_FUNCTION_INFO_V1(genetic_distance_combine);
-PG_FUNCTION_INFO_V1(genetic_distance_final);
-PG_FUNCTION_INFO_V1(genetic_distance_serialize);
-PG_FUNCTION_INFO_V1(genetic_distance_deserialize);
-
-
-/*
- * Validate a genotype datum before reading its RLE runs.
- */
-static void
-genetic_distance_validate_genotype(const Genotype *genotype)
-{
-    Size expected_size;
-    int64 expected_length;
-    int64 total_length = 0;
-    int32 i;
-
-    if (VARSIZE(genotype) < offsetof(Genotype, runs))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype datum header")));
-
-    if (genotype->chrom <= 0 ||
-        genotype->start <= 0 ||
-        genotype->end < genotype->start ||
-        genotype->nruns <= 0)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype metadata")));
-
-    if ((Size) genotype->nruns >
-        (MaxAllocSize - offsetof(Genotype, runs)) /
-        sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype run count")));
-
-    expected_size = offsetof(Genotype, runs) +
-                    (Size) genotype->nruns * sizeof(GenotypeRun);
-
-    if (VARSIZE(genotype) != expected_size)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("incorrect genotype datum size")));
-
-    expected_length = (int64) genotype->end - genotype->start + 1;
-
-    for (i = 0; i < genotype->nruns; i++)
-    {
-        const GenotypeRun *run = &genotype->runs[i];
-
-        if (run->length <= 0 || run->value < 0 || run->value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid genotype run")));
-
-        if (i > 0 &&
-            run->value == genotype->runs[i - 1].value)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("non-canonical genotype: adjacent runs have equal values")));
-
-        total_length += run->length;
-
-        if (total_length > expected_length)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("genotype runs exceed genomic region length")));
-    }
-
-    if (total_length != expected_length)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("genotype runs do not cover the genomic region")));
-}
-
 
 /*
  * Transition function.
@@ -565,8 +473,7 @@ genetic_distance_validate_genotype(const Genotype *genotype)
  * Compare two genotypes from one chromosome/region pair using RLE.
  * Unknown values (3) are excluded from both the sum and denominator.
  */
-Datum
-genetic_distance_transfn(PG_FUNCTION_ARGS)
+Datum genetic_distance_transfn(PG_FUNCTION_ARGS)
 {
     GeneticDistanceState *state;
     Genotype *g1;
@@ -592,8 +499,8 @@ genetic_distance_transfn(PG_FUNCTION_ARGS)
     g1 = (Genotype *) PG_GETARG_VARLENA_P(1);
     g2 = (Genotype *) PG_GETARG_VARLENA_P(2);
 
-    genetic_distance_validate_genotype(g1);
-    genetic_distance_validate_genotype(g2);
+    genotype_validate(g1);
+    genotype_validate(g2);
 
     if (g1->chrom != g2->chrom ||
         g1->start != g2->start ||
@@ -671,7 +578,6 @@ genetic_distance_transfn(PG_FUNCTION_ARGS)
 
     PG_FREE_IF_COPY(g1, 1);
     PG_FREE_IF_COPY(g2, 2);
-
     PG_RETURN_POINTER(state);
 }
 
@@ -679,8 +585,7 @@ genetic_distance_transfn(PG_FUNCTION_ARGS)
 /*
  * Combine partial states from parallel workers.
  */
-Datum
-genetic_distance_combine(PG_FUNCTION_ARGS)
+Datum genetic_distance_combine(PG_FUNCTION_ARGS)
 {
     GeneticDistanceState *state1;
     GeneticDistanceState *state2;
@@ -747,8 +652,7 @@ genetic_distance_combine(PG_FUNCTION_ARGS)
  *
  * Return NULL if there are no positions known in both genotypes.
  */
-Datum
-genetic_distance_final(PG_FUNCTION_ARGS)
+Datum genetic_distance_final(PG_FUNCTION_ARGS)
 {
     GeneticDistanceState *state;
 
@@ -774,8 +678,7 @@ genetic_distance_final(PG_FUNCTION_ARGS)
 /*
  * Serialize a partial state for parallel aggregation.
  */
-Datum
-genetic_distance_serialize(PG_FUNCTION_ARGS)
+Datum genetic_distance_serialize(PG_FUNCTION_ARGS)
 {
     GeneticDistanceState *state;
     StringInfoData buffer;
@@ -804,8 +707,7 @@ genetic_distance_serialize(PG_FUNCTION_ARGS)
 /*
  * Deserialize a partial state from a parallel worker.
  */
-Datum
-genetic_distance_deserialize(PG_FUNCTION_ARGS)
+Datum genetic_distance_deserialize(PG_FUNCTION_ARGS)
 {
     bytea *serialized;
     StringInfoData buffer;

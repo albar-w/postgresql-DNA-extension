@@ -212,8 +212,6 @@ The result ranges from 0 to 1. If no positions are jointly known, the result is 
 
 The aggregate supports parallel partial aggregation through transition, combine, serialize, deserialize, and final functions.
 
-
-
 ## 8. Automated tests
 
 Run the functional test suite against a database where the extension is installed:

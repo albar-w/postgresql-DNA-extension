@@ -44,12 +44,19 @@ static int32 dna_raw_sequence_length(Datum datum)
     return (int32) (raw_size - metadata_size);
 }
 
+<<<<<<< HEAD
 // Fetch and validate the fixed-size metadata prefix of a DNA value.
+=======
+/* Fetch and validate the fixed-size metadata prefix of a DNA value. */
+>>>>>>> albar/project-refinements
 static Dna * dna_metadata_slice(Datum datum)
 {
     Size metadata_size = offsetof(Dna, letters) - VARHDRSZ;
     Dna *header;
+<<<<<<< HEAD
     //detoast only the region section, not the letters
+=======
+>>>>>>> albar/project-refinements
     header = (Dna *) PG_DETOAST_DATUM_SLICE(datum, 0, (int32) metadata_size);
     if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
     {
@@ -153,6 +160,7 @@ static Dna * dna_make(int32 chrom, int32 start, int32 end,const char *letters, i
 PG_FUNCTION_INFO_V1(dna_in);
 Datum dna_in(PG_FUNCTION_ARGS)
 {
+<<<<<<< HEAD
     //2:1001-1007 CACGACA - raw user text, casted void * to char*
     char *input = PG_GETARG_CSTRING(0);
     const char *region_start; //ptr to start of whole input
@@ -160,12 +168,21 @@ Datum dna_in(PG_FUNCTION_ARGS)
     const char *letters;
     const char *sequence_end;
     //input string before letters 
+=======
+    //2:1001-1007 GATTACA - raw user text, casted void * to char*
+    char *input = PG_GETARG_CSTRING(0);
+    const char *region_start;
+    const char *separator;
+    const char *letters;
+    const char *sequence_end;
+>>>>>>> albar/project-refinements
     char *region_text;
     int32 len;
     //needed to call the genomic_region_in 
     Datum region_datum;
     GenomicRegion *region;
     Dna *result;
+<<<<<<< HEAD
 
     region_start = input;
     // Check for spaces before actual input and remove by moving ptr
@@ -175,6 +192,16 @@ Datum dna_in(PG_FUNCTION_ARGS)
     separator = region_start;
     //Get the separator ptr right before letter sequence
     while (*separator && !isspace(*separator))
+=======
+    region_start = input;
+    // Skip leading whitespace. 
+    while (*region_start && isspace((unsigned char) *region_start))
+        region_start++;
+    // Find the whitespace separating the region and sequence.
+    separator = region_start;
+
+    while (*separator && !isspace((unsigned char) *separator))
+>>>>>>> albar/project-refinements
         separator++;
     if (*separator == '\0')
     {
@@ -183,6 +210,7 @@ Datum dna_in(PG_FUNCTION_ARGS)
                  errmsg("invalid input syntax for dna"),
                  errdetail("Expected format: chromosome:start-end SEQUENCE.")));
     }
+<<<<<<< HEAD
     {
         //calculate the length of the region text
         Size region_len = (Size)(separator - region_start);
@@ -192,6 +220,10 @@ Datum dna_in(PG_FUNCTION_ARGS)
         memcpy(region_text, region_start, region_len);
         region_text[region_len] = '\0';
     }
+=======
+
+    region_text = pnstrdup(region_start, separator - region_start);
+>>>>>>> albar/project-refinements
     letters = separator + 1;
     //preventative
     while (*letters && isspace(*letters))
@@ -201,8 +233,14 @@ Datum dna_in(PG_FUNCTION_ARGS)
     //preventative: remove trailing whitespace
     while (sequence_end > letters && isspace(sequence_end[-1]))
         sequence_end--;
+<<<<<<< HEAD
     //length of the letter sequence
     len = (int32) (sequence_end - letters);
+=======
+
+    len = (int32) (sequence_end - letters);
+
+>>>>>>> albar/project-refinements
     if (len == 0)
     {
         ereport(ERROR,
@@ -217,12 +255,32 @@ Datum dna_in(PG_FUNCTION_ARGS)
     region = DatumGetGenomicRegionP(region_datum);
     result = dna_make(region->chrom, region->start, region->end,letters, len); //make the dna value
 
+<<<<<<< HEAD
     pfree(region);
     pfree(region_text);
     PG_RETURN_DNA_P(result);//datum
 }
 
 // Convert a DNA value to its original text representation. 
+=======
+    /* Use the existing genomic_region input function for parsing. */
+    region_datum = DirectFunctionCall1(
+        genomic_region_in,
+        CStringGetDatum(region_text));
+
+    region = DatumGetGenomicRegionP(region_datum);
+
+    result = dna_make(region->chrom, region->start, region->end,
+                      letters, len);
+
+    pfree(region);
+    pfree(region_text);
+
+    PG_RETURN_DNA_P(result);
+}
+
+/* Convert a DNA value to its canonical text representation. */
+>>>>>>> albar/project-refinements
 PG_FUNCTION_INFO_V1(dna_out);
 Datum dna_out(PG_FUNCTION_ARGS)
 {
@@ -242,6 +300,7 @@ Datum dna_out(PG_FUNCTION_ARGS)
     PG_RETURN_CSTRING(result);
 }
 
+<<<<<<< HEAD
 // SQL constructor: dna(region, letters).
 PG_FUNCTION_INFO_V1(dna_constructor);
 Datum dna_constructor(PG_FUNCTION_ARGS)
@@ -250,15 +309,92 @@ Datum dna_constructor(PG_FUNCTION_ARGS)
     text *sequence_text = PG_GETARG_TEXT_PP(1);//text is the sql type, varlena, no null term, points to header not letter
     int32 len = VARSIZE_ANY_EXHDR(sequence_text);//
     char *letters = VARDATA_ANY(sequence_text);//poiints to letters 
+=======
+/*
+ * Binary receive format:
+ *     int32 chromosome
+ *     int32 start
+ *     int32 end
+ *     remaining bytes: sequence letters
+ */
+PG_FUNCTION_INFO_V1(dna_recv);
+Datum dna_recv(PG_FUNCTION_ARGS)
+{
+    StringInfo buf = (StringInfo) PG_GETARG_POINTER(0);
+    int32 chrom;
+    int32 start;
+    int32 end;
+    int32 len;
+    const char *letters;
+>>>>>>> albar/project-refinements
     Dna *result;
 
     result = dna_make(region->chrom, region->start, region->end,letters, len);
 
+<<<<<<< HEAD
     PG_FREE_IF_COPY(sequence_text, 1);
     PG_RETURN_DNA_P(result);
 }
 
 // Return the genomic region associated with a DNA value without detoasting completely 
+=======
+    len = buf->len - buf->cursor;
+
+    if (len <= 0)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+                 errmsg("empty DNA sequence in binary input")));
+    }
+
+    letters = pq_getmsgbytes(buf, len);
+    pq_getmsgend(buf);
+
+    result = dna_make(chrom, start, end, letters, len);
+
+    PG_RETURN_DNA_P(result);
+}
+
+/* Convert a DNA value to binary representation. */
+PG_FUNCTION_INFO_V1(dna_send);
+Datum dna_send(PG_FUNCTION_ARGS)
+{
+    Dna *dna = PG_GETARG_DNA_P(0);
+    int32 len = dna_sequence_length(dna);
+    StringInfoData buf;
+
+    pq_begintypsend(&buf);
+
+    pq_sendint32(&buf, dna->chrom);
+    pq_sendint32(&buf, dna->start);
+    pq_sendint32(&buf, dna->end);
+    pq_sendbytes(&buf, dna->letters, len);
+
+    PG_FREE_IF_COPY(dna, 0);
+
+    PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
+}
+
+/* SQL constructor: dna(region, letters). */
+PG_FUNCTION_INFO_V1(dna_constructor);
+Datum dna_constructor(PG_FUNCTION_ARGS)
+{
+    GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
+    text *sequence_text = PG_GETARG_TEXT_PP(1);
+    int32 len = VARSIZE_ANY_EXHDR(sequence_text);
+    char *letters = VARDATA_ANY(sequence_text);
+    Dna *result;
+
+    result = dna_make(region->chrom, region->start, region->end,
+                      letters, len);
+
+    PG_FREE_IF_COPY(sequence_text, 1);
+
+    PG_RETURN_DNA_P(result);
+}
+
+/* Return the genomic region associated with a DNA value. */
+>>>>>>> albar/project-refinements
 PG_FUNCTION_INFO_V1(dna_region);
 Datum dna_region(PG_FUNCTION_ARGS)
 {
@@ -266,7 +402,11 @@ Datum dna_region(PG_FUNCTION_ARGS)
     Datum datum = PG_GETARG_DATUM(0);
     Dna *header;
     Datum result;
+<<<<<<< HEAD
     //get only region
+=======
+
+>>>>>>> albar/project-refinements
     header = dna_metadata_slice(datum);
 
     result = DirectFunctionCall3(
@@ -296,10 +436,18 @@ Datum dna_length(PG_FUNCTION_ARGS)
  * Return the DNA *pointer* value including the sequence letters corresponding to a requested genomic region.
  * The requested region must be fully contained in the DNA value.
  */
+<<<<<<< HEAD
 PG_FUNCTION_INFO_V1(dna_substr);
 Datum dna_substr(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);//dna not detoasted
+=======
+
+PG_FUNCTION_INFO_V1(dna_substr);
+Datum dna_substr(PG_FUNCTION_ARGS)
+{
+    Datum datum = PG_GETARG_DATUM(0);
+>>>>>>> albar/project-refinements
     GenomicRegion *requested = PG_GETARG_GENOMIC_REGION_P(1);
 
     Dna *header;
@@ -309,10 +457,21 @@ Datum dna_substr(PG_FUNCTION_ARGS)
     int64 requested_length;
     Dna *result;
 
+<<<<<<< HEAD
     header = dna_metadata_slice(datum);
     sequence_length = dna_raw_sequence_length(datum);
 
     //ensure same chromosome in dna and region requested
+=======
+    /*
+     * Read only the metadata first. The complete sequence is not
+     * fetched just to validate the requested genomic coordinates.
+     */
+    header = dna_metadata_slice(datum);
+
+    sequence_length = dna_raw_sequence_length(datum);
+
+>>>>>>> albar/project-refinements
     if (requested->chrom != header->chrom)
     {
         ereport(ERROR,
@@ -320,6 +479,36 @@ Datum dna_substr(PG_FUNCTION_ARGS)
                  errmsg("requested chromosome does not match DNA chromosome"),
                  errdetail("Requested chromosome is %d, but DNA chromosome is %d.",
                            requested->chrom, header->chrom)));
+<<<<<<< HEAD
+=======
+    }
+
+    if (requested->start > requested->end)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region start exceeds its end"),
+                 errdetail("Requested start is %d, but requested end is %d.",
+                           requested->start, requested->end)));
+    }
+
+    if (requested->start < header->start)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region starts before DNA sequence"),
+                 errdetail("Requested start is %d, but DNA starts at %d.",
+                           requested->start, header->start)));
+    }
+
+    if (requested->end > header->end)
+    {
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                 errmsg("requested region ends after DNA sequence"),
+                 errdetail("Requested end is %d, but DNA ends at %d.",
+                           requested->end, header->end)));
+>>>>>>> albar/project-refinements
     }
 
     //prevention check
@@ -371,6 +560,10 @@ Datum dna_substr(PG_FUNCTION_ARGS)
     {
         pfree(sequence_slice);
         pfree(header);
+<<<<<<< HEAD
+=======
+
+>>>>>>> albar/project-refinements
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("unexpected DNA substring size")));
@@ -385,6 +578,10 @@ Datum dna_substr(PG_FUNCTION_ARGS)
 
     pfree(sequence_slice);
     pfree(header);
+<<<<<<< HEAD
     
+=======
+
+>>>>>>> albar/project-refinements
     PG_RETURN_DNA_P(result);
 }
