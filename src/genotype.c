@@ -34,8 +34,7 @@ PG_FUNCTION_INFO_V1(genotype_gin_extract_query);
 PG_FUNCTION_INFO_V1(genotype_gin_consistent);
 
 /* Convert a genotype character into its internal value. */
-static int32
-genotype_decode(char c)
+static int32 genotype_decode(char c)
 {
     switch (c)
     {
@@ -58,8 +57,7 @@ genotype_decode(char c)
 }
 
 /* Convert an internal value into its textual representation. */
-static char
-genotype_encode(int32 value)
+static char genotype_encode(int32 value)
 {
     switch (value)
     {
@@ -84,8 +82,7 @@ genotype_encode(int32 value)
  * Validate genomic coordinates and calculate the expected number
  * of genotype positions.
  */
-static int64
-genotype_region_length(int32 chrom, int32 start, int32 end)
+static int64 genotype_region_length(int32 chrom, int32 start, int32 end)
 {
     int64 length;
 
@@ -104,8 +101,7 @@ genotype_region_length(int32 chrom, int32 start, int32 end)
     return length;
 }
 
-static int64
-genotype_validate_metadata(const Genotype *genotype, Size total_size)
+static int64 genotype_validate_metadata(const Genotype *genotype, Size total_size)
 {
     Size expected_size;
 
@@ -140,8 +136,7 @@ genotype_validate_metadata(const Genotype *genotype, Size total_size)
     return (int64) genotype->end - genotype->start + 1;
 }
 
-void
-genotype_validate(const Genotype *genotype)
+void genotype_validate(const Genotype *genotype)
 {
     int64 expected_length;
     int64 total_length = 0;
@@ -179,8 +174,7 @@ genotype_validate(const Genotype *genotype)
                  errmsg("genotype runs do not cover the genomic region")));
 }
 
-static Genotype *
-genotype_metadata_slice(Datum datum)
+static Genotype * genotype_metadata_slice(Datum datum)
 {
     Size metadata_size = offsetof(Genotype, runs) - VARHDRSZ;
     Genotype *header;
@@ -206,9 +200,7 @@ genotype_metadata_slice(Datum datum)
  * Construct a genotype from an uncompressed sequence.
  * The sequence is validated and compressed into runs.
  */
-static Genotype *
-genotype_make(int32 chrom, int32 start, int32 end,
-              const char *sequence, int32 sequence_length)
+static Genotype * genotype_make(int32 chrom, int32 start, int32 end, const char *sequence, int32 sequence_length)
 {
     int64 expected_length;
     int32 nruns = 0;
@@ -282,9 +274,7 @@ genotype_make(int32 chrom, int32 start, int32 end,
  * positive lengths, valid values, no adjacent equal runs, and
  * a total length matching the genomic region.
  */
-static Genotype *
-genotype_make_runs(int32 chrom, int32 start, int32 end,
-                   int32 nruns, const GenotypeRun *runs)
+static Genotype * genotype_make_runs(int32 chrom, int32 start, int32 end, int32 nruns, const GenotypeRun *runs)
 {
     int64 expected_length;
     int64 total_length = 0;
@@ -357,8 +347,7 @@ genotype_make_runs(int32 chrom, int32 start, int32 end,
  *
  *     1:1-10 00100001?0
  */
-Datum
-genotype_in(PG_FUNCTION_ARGS)
+Datum genotype_in(PG_FUNCTION_ARGS)
 {
     char *input = PG_GETARG_CSTRING(0);
     char *copy = pstrdup(input);
@@ -428,8 +417,7 @@ genotype_in(PG_FUNCTION_ARGS)
 }
 
 /* Convert an RLE genotype to its canonical text representation. */
-Datum
-genotype_out(PG_FUNCTION_ARGS)
+Datum genotype_out(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     int64 sequence_length;
@@ -484,8 +472,7 @@ genotype_out(PG_FUNCTION_ARGS)
  *         int32 run_length
  *         int32 run_value
  */
-Datum
-genotype_recv(PG_FUNCTION_ARGS)
+Datum genotype_recv(PG_FUNCTION_ARGS)
 {
     StringInfo buffer = (StringInfo) PG_GETARG_POINTER(0);
     int32 chrom;
@@ -539,8 +526,7 @@ genotype_recv(PG_FUNCTION_ARGS)
 }
 
 /* Convert an RLE genotype into its binary representation. */
-Datum
-genotype_send(PG_FUNCTION_ARGS)
+Datum genotype_send(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     StringInfoData buffer;
@@ -572,8 +558,7 @@ genotype_send(PG_FUNCTION_ARGS)
  * The existing genomic_region input function is reused to construct
  * the result, avoiding duplication of its internal representation.
  */
-Datum
-genotype_region(PG_FUNCTION_ARGS)
+Datum genotype_region(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
     Genotype *header;
@@ -598,8 +583,7 @@ genotype_region(PG_FUNCTION_ARGS)
  * This reads only the genomic coordinates from the genotype header.
  * It does not expand or inspect the RLE runs.
  */
-Datum
-genotype_length(PG_FUNCTION_ARGS)
+Datum genotype_length(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
     Genotype *header = genotype_metadata_slice(datum);
@@ -625,8 +609,7 @@ genotype_length(PG_FUNCTION_ARGS)
  *     0, 1, 2 -> returned as smallint
  *     3       -> returned as SQL NULL (unknown genotype)
  */
-Datum
-genotype_get(PG_FUNCTION_ARGS)
+Datum genotype_get(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     int32 position = PG_GETARG_INT32(1);
@@ -674,8 +657,7 @@ genotype_get(PG_FUNCTION_ARGS)
 /*
  * Extract a genomic subregion without expanding the RLE sequence.
  */
-Datum
-genotype_substr(PG_FUNCTION_ARGS)
+Datum genotype_substr(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     GenomicRegion *requested =
@@ -751,8 +733,7 @@ genotype_substr(PG_FUNCTION_ARGS)
  *
  * Counts are calculated directly from the RLE runs.
  */
-Datum
-genotype_counts(PG_FUNCTION_ARGS)
+Datum genotype_counts(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     int64 counts[4] = {0, 0, 0, 0};
@@ -806,8 +787,7 @@ genotype_counts(PG_FUNCTION_ARGS)
  * Both genotypes are traversed directly through their RLE runs.
  * Neither sequence is expanded.
  */
-Datum
-genotype_contains(PG_FUNCTION_ARGS)
+Datum genotype_contains(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     Genotype *pattern = (Genotype *) PG_GETARG_VARLENA_P(1);
@@ -939,8 +919,7 @@ genotype_contains(PG_FUNCTION_ARGS)
  * produce false negatives. The exact containment operator rechecks
  * every candidate.
  */
-static uint32
-genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
+static uint32 genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
 {
     uint32 hash = 2166136261U;
 
@@ -957,8 +936,7 @@ genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
  * Only concrete alleles 1 and 2 are indexed.
  * Alleles 0 and ? are deliberately omitted.
  */
-Datum
-genotype_gin_extract_value(PG_FUNCTION_ARGS)
+Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
     int32 *nkeys = (int32 *) PG_GETARG_POINTER(1);
@@ -1049,8 +1027,7 @@ genotype_gin_extract_value(PG_FUNCTION_ARGS)
  *
  * If no concrete nonzero keys exist, every row must be considered.
  */
-Datum
-genotype_gin_extract_query(PG_FUNCTION_ARGS)
+Datum genotype_gin_extract_query(PG_FUNCTION_ARGS)
 {
     Genotype *pattern = (Genotype *) PG_GETARG_VARLENA_P(0);
     int32 *nkeys = (int32 *) PG_GETARG_POINTER(1);
@@ -1166,8 +1143,7 @@ genotype_gin_extract_query(PG_FUNCTION_ARGS)
  * the candidate because zeroes, wildcards, and hash collisions are
  * not fully represented by the index.
  */
-Datum
-genotype_gin_consistent(PG_FUNCTION_ARGS)
+Datum genotype_gin_consistent(PG_FUNCTION_ARGS)
 {
     bool *check = (bool *) PG_GETARG_POINTER(0);
     StrategyNumber strategy = PG_GETARG_UINT16(1);
@@ -1208,8 +1184,7 @@ genotype_gin_consistent(PG_FUNCTION_ARGS)
  * The output is constructed directly as RLE. The DNA inputs are
  * detoasted once, and no intermediate genotype text is created.
  */
-Datum
-genotype_from_dna(PG_FUNCTION_ARGS)
+Datum genotype_from_dna(PG_FUNCTION_ARGS)
 {
     Dna *copy1 = PG_GETARG_DNA_P(0);
     Dna *copy2 = PG_GETARG_DNA_P(1);
@@ -1331,6 +1306,5 @@ genotype_from_dna(PG_FUNCTION_ARGS)
     PG_FREE_IF_COPY(copy1, 0);
     PG_FREE_IF_COPY(copy2, 1);
     PG_FREE_IF_COPY(reference, 2);
-
     PG_RETURN_POINTER(result);
 }

@@ -13,90 +13,62 @@
 #include <stddef.h>
 #include <string.h>
 
-PG_FUNCTION_INFO_V1(dna_in);
-PG_FUNCTION_INFO_V1(dna_out);
-PG_FUNCTION_INFO_V1(dna_recv);
-PG_FUNCTION_INFO_V1(dna_send);
-PG_FUNCTION_INFO_V1(dna_constructor);
-PG_FUNCTION_INFO_V1(dna_region);
-PG_FUNCTION_INFO_V1(dna_length);
-PG_FUNCTION_INFO_V1(dna_substr);
 
-/* Return the number of sequence letters stored in a DNA value. */
-static int32
-dna_sequence_length(const Dna *dna)
+/* Return the number of sequence letters stored in a DNA value */
+static int32 dna_sequence_length(const Dna *dna)
 {
-    Size total_size = VARSIZE(dna);
-    Size metadata_size = offsetof(Dna, letters);
-
-    if (total_size < metadata_size ||
-        total_size - metadata_size > INT32_MAX)
+    // Get the total size of the DNA value, good practice size instead of int 
+    Size total_size = VARSIZE(dna); 
+    Size metadata_size = offsetof(Dna, letters); 
+    if (total_size < metadata_size || total_size - metadata_size > INT32_MAX)
     {
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid DNA datum size")));
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid DNA datum size")));
     }
-
     return (int32) (total_size - metadata_size);
 }
 
-/*
- * Get the logical sequence length without detoasting the DNA payload.
- *
- * toast_raw_datum_size() returns the original datum size, including
- * the varlena header, even when the datum is stored out-of-line.
- */
-static int32
-dna_raw_sequence_length(Datum datum)
-{
-    Size raw_size = toast_raw_datum_size(datum);
-    Size metadata_size = offsetof(Dna, letters);
 
-    if (raw_size < metadata_size ||
-        raw_size - metadata_size > INT32_MAX)
+static int32 dna_raw_sequence_length(Datum datum)
+{
+    //total size of object, get the raw size of the datum including v_len header
+    Size raw_size = toast_raw_datum_size(datum);
+    //size of object before letters, uses blueprint of DNA struct 
+    Size metadata_size = offsetof(Dna, letters);
+    //safeguard checks 
+    if (raw_size < metadata_size || raw_size - metadata_size > INT32_MAX)
     {
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("invalid DNA datum size")));
     }
-
+    //return length of letters without detoasting 
     return (int32) (raw_size - metadata_size);
 }
 
 /* Fetch and validate the fixed-size metadata prefix of a DNA value. */
-static Dna *
-dna_metadata_slice(Datum datum)
+static Dna * dna_metadata_slice(Datum datum)
 {
     Size metadata_size = offsetof(Dna, letters) - VARHDRSZ;
     Dna *header;
-
-    header = (Dna *) PG_DETOAST_DATUM_SLICE(
-        datum, 0, (int32) metadata_size);
-
+    header = (Dna *) PG_DETOAST_DATUM_SLICE(datum, 0, (int32) metadata_size);
     if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
     {
         pfree(header);
-
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("unexpected DNA metadata size")));
     }
-
     return header;
 }
 
-/* Validate and uppercase a DNA sequence in place. */
-static void
-dna_validate_letters(char *letters, int32 len)
+//Uppercase a DNA sequence in place and ensure that it contains the allowed letters
+static void dna_validate_letters(char *letters, int32 len)
 {
     int32 i;
-
     for (i = 0; i < len; i++)
     {
         char c = (char) toupper((unsigned char) letters[i]);
-
-        if (c != 'A' && c != 'C' && c != 'G' &&
-            c != 'T' && c != 'N')
+        if (c != 'A' && c != 'C' && c != 'G' && c != 'T' && c != 'N')
         {
             ereport(ERROR,
                     (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -109,14 +81,13 @@ dna_validate_letters(char *letters, int32 len)
 }
 
 /* Construct a DNA value from region metadata and sequence letters. */
-static Dna *
-dna_make(int32 chrom, int32 start, int32 end,
-         const char *letters, int32 len)
+static Dna * dna_make(int32 chrom, int32 start, int32 end,const char *letters, int32 len)
 {
     Size total_size;
     Dna *result;
     int64 expected_length;
 
+    //ensure chromosome, start, end number is positive, otherwise invalid
     if (chrom <= 0)
     {
         ereport(ERROR,
@@ -132,7 +103,7 @@ dna_make(int32 chrom, int32 start, int32 end,
                 errmsg("start coordinate must be positive"),
                 errdetail("Received start coordinate %d.", start)));
     }
-
+    //ensure end is greater than start, otherwise invalid
     if (end < start)
     {
         ereport(ERROR,
@@ -140,9 +111,9 @@ dna_make(int32 chrom, int32 start, int32 end,
                 errmsg("end coordinate must be at least the start coordinate"),
                 errdetail("Received start %d and end %d.", start, end)));
     }
-
+    //given that there are inclusive ends, add one to the length
     expected_length = (int64) end - (int64) start + 1;
-
+    //ensure the expected length matches the length of the sequence, otherwise invalid
     if (expected_length != len)
     {
         ereport(ERROR,
@@ -152,9 +123,10 @@ dna_make(int32 chrom, int32 start, int32 end,
                            " but sequence length is %d.",
                            expected_length, len)));
     }
-
+    //constant size plus the length of the sequence
     total_size = offsetof(Dna, letters) + len;
 
+    //macro utilized to check if size meets ordinary memory allocation limits
     if (!AllocSizeIsValid(total_size))
     {
         ereport(ERROR,
@@ -162,30 +134,26 @@ dna_make(int32 chrom, int32 start, int32 end,
                  errmsg("DNA sequence is too large")));
     }
 
+    //1. allocate memory for the DNA value
     result = (Dna *) palloc(total_size);
-
+    //2. set the var_len header to the total size
     SET_VARSIZE(result, total_size);
-
     result->chrom = chrom;
     result->start = start;
     result->end = end;
-
+    // 3. copy the sequence letters to the DNA value, using f(x) that does not rely on /0 termination
     memcpy(result->letters, letters, len);
     dna_validate_letters(result->letters, len);
-
     return result;
 }
 
-/*
- * Input format:
- *     chromosome:start-end SEQUENCE
- *
- * Example:
- *     2:1001-1007 GATTACA
- */
-Datum
-dna_in(PG_FUNCTION_ARGS)
+//Functions used by PG directly 
+/*Input format:chromosome:start-end SEQUENCE: */
+
+PG_FUNCTION_INFO_V1(dna_in);
+Datum dna_in(PG_FUNCTION_ARGS)
 {
+    //2:1001-1007 GATTACA - raw user text, casted void * to char*
     char *input = PG_GETARG_CSTRING(0);
     const char *region_start;
     const char *separator;
@@ -196,14 +164,11 @@ dna_in(PG_FUNCTION_ARGS)
     Datum region_datum;
     GenomicRegion *region;
     Dna *result;
-
     region_start = input;
-
-    /* Skip leading whitespace. */
+    // Skip leading whitespace. 
     while (*region_start && isspace((unsigned char) *region_start))
         region_start++;
-
-    /* Find the whitespace separating the region and sequence. */
+    // Find the whitespace separating the region and sequence.
     separator = region_start;
 
     while (*separator && !isspace((unsigned char) *separator))
@@ -257,8 +222,8 @@ dna_in(PG_FUNCTION_ARGS)
 }
 
 /* Convert a DNA value to its canonical text representation. */
-Datum
-dna_out(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_out);
+Datum dna_out(PG_FUNCTION_ARGS)
 {
     Dna *dna = PG_GETARG_DNA_P(0);
     int32 len = dna_sequence_length(dna);
@@ -283,8 +248,8 @@ dna_out(PG_FUNCTION_ARGS)
  *     int32 end
  *     remaining bytes: sequence letters
  */
-Datum
-dna_recv(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_recv);
+Datum dna_recv(PG_FUNCTION_ARGS)
 {
     StringInfo buf = (StringInfo) PG_GETARG_POINTER(0);
     int32 chrom;
@@ -316,8 +281,8 @@ dna_recv(PG_FUNCTION_ARGS)
 }
 
 /* Convert a DNA value to binary representation. */
-Datum
-dna_send(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_send);
+Datum dna_send(PG_FUNCTION_ARGS)
 {
     Dna *dna = PG_GETARG_DNA_P(0);
     int32 len = dna_sequence_length(dna);
@@ -336,8 +301,8 @@ dna_send(PG_FUNCTION_ARGS)
 }
 
 /* SQL constructor: dna(region, letters). */
-Datum
-dna_constructor(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_constructor);
+Datum dna_constructor(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     text *sequence_text = PG_GETARG_TEXT_PP(1);
@@ -354,8 +319,8 @@ dna_constructor(PG_FUNCTION_ARGS)
 }
 
 /* Return the genomic region associated with a DNA value. */
-Datum
-dna_region(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_region);
+Datum dna_region(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
     Dna *header;
@@ -378,8 +343,8 @@ dna_region(PG_FUNCTION_ARGS)
  * Return the sequence length directly from the varlena size.
  * No conversion to text or sequence copying is necessary.
  */
-Datum
-dna_length(PG_FUNCTION_ARGS)
+PG_FUNCTION_INFO_V1(dna_length);
+Datum dna_length(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
     int32 len = dna_raw_sequence_length(datum);
@@ -391,8 +356,9 @@ dna_length(PG_FUNCTION_ARGS)
  * Return the DNA sequence corresponding to a requested genomic region.
  * The requested region must be fully contained in the DNA value.
  */
-Datum
-dna_substr(PG_FUNCTION_ARGS)
+
+PG_FUNCTION_INFO_V1(dna_substr);
+Datum dna_substr(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
     GenomicRegion *requested = PG_GETARG_GENOMIC_REGION_P(1);

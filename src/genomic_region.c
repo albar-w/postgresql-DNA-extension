@@ -10,7 +10,6 @@
 
 PG_MODULE_MAGIC;
 
-
 /* Validate a region and allocate its internal representation. */
 static GenomicRegion *
 genomic_region_make(int32 chrom, int32 start, int32 end, int sqlstate)
@@ -149,9 +148,7 @@ genomic_region_to_string(const GenomicRegion *region)
 
 /* Input function: text -> genomic_region. */
 PG_FUNCTION_INFO_V1(genomic_region_in);
-
-Datum
-genomic_region_in(PG_FUNCTION_ARGS)
+Datum genomic_region_in(PG_FUNCTION_ARGS)
 {
     char *input = PG_GETARG_CSTRING(0);
 
@@ -161,9 +158,7 @@ genomic_region_in(PG_FUNCTION_ARGS)
 
 /* Output function: genomic_region -> text representation. */
 PG_FUNCTION_INFO_V1(genomic_region_out);
-
-Datum
-genomic_region_out(PG_FUNCTION_ARGS)
+Datum genomic_region_out(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     char *output = genomic_region_to_string(region);
@@ -176,9 +171,7 @@ genomic_region_out(PG_FUNCTION_ARGS)
 
 /* Explicit conversion: text -> genomic_region. */
 PG_FUNCTION_INFO_V1(genomic_region_cast_from_text);
-
-Datum
-genomic_region_cast_from_text(PG_FUNCTION_ARGS)
+Datum genomic_region_cast_from_text(PG_FUNCTION_ARGS)
 {
     text *input = PG_GETARG_TEXT_PP(0);
     char *str = text_to_cstring(input);
@@ -193,9 +186,7 @@ genomic_region_cast_from_text(PG_FUNCTION_ARGS)
 
 /* Explicit conversion: genomic_region -> text. */
 PG_FUNCTION_INFO_V1(genomic_region_cast_to_text);
-
-Datum
-genomic_region_cast_to_text(PG_FUNCTION_ARGS)
+Datum genomic_region_cast_to_text(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     char *str = genomic_region_to_string(region);
@@ -210,9 +201,7 @@ genomic_region_cast_to_text(PG_FUNCTION_ARGS)
 
 /* SQL constructor: genomic_region(chromosome, start, end). */
 PG_FUNCTION_INFO_V1(genomic_region_constructor);
-
-Datum
-genomic_region_constructor(PG_FUNCTION_ARGS)
+Datum genomic_region_constructor(PG_FUNCTION_ARGS)
 {
     int32 chrom = PG_GETARG_INT32(0);
     int32 start = PG_GETARG_INT32(1);
@@ -226,9 +215,7 @@ genomic_region_constructor(PG_FUNCTION_ARGS)
 
 /* Binary receive function. */
 PG_FUNCTION_INFO_V1(genomic_region_recv);
-
-Datum
-genomic_region_recv(PG_FUNCTION_ARGS)
+Datum genomic_region_recv(PG_FUNCTION_ARGS)
 {
     StringInfo buffer = (StringInfo) PG_GETARG_POINTER(0);
 
@@ -246,9 +233,7 @@ genomic_region_recv(PG_FUNCTION_ARGS)
 
 /* Binary send function. */
 PG_FUNCTION_INFO_V1(genomic_region_send);
-
-Datum
-genomic_region_send(PG_FUNCTION_ARGS)
+Datum genomic_region_send(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
 
@@ -268,9 +253,7 @@ genomic_region_send(PG_FUNCTION_ARGS)
 
 /* Accessor: chromosome. */
 PG_FUNCTION_INFO_V1(genomic_region_chrom);
-
-Datum
-genomic_region_chrom(PG_FUNCTION_ARGS)
+Datum genomic_region_chrom(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     int32 result = region->chrom;
@@ -283,9 +266,7 @@ genomic_region_chrom(PG_FUNCTION_ARGS)
 
 /* Accessor: start position. */
 PG_FUNCTION_INFO_V1(genomic_region_start);
-
-Datum
-genomic_region_start(PG_FUNCTION_ARGS)
+Datum genomic_region_start(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     int32 result = region->start;
@@ -298,9 +279,7 @@ genomic_region_start(PG_FUNCTION_ARGS)
 
 /* Accessor: end position. */
 PG_FUNCTION_INFO_V1(genomic_region_end);
-
-Datum
-genomic_region_end(PG_FUNCTION_ARGS)
+Datum genomic_region_end(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
     int32 result = region->end;
@@ -313,9 +292,7 @@ genomic_region_end(PG_FUNCTION_ARGS)
 
 /* Overlap operator: region1 && region2. */
 PG_FUNCTION_INFO_V1(genomic_region_overlap);
-
-Datum
-genomic_region_overlap(PG_FUNCTION_ARGS)
+Datum genomic_region_overlap(PG_FUNCTION_ARGS)
 {
     GenomicRegion *r1 = PG_GETARG_GENOMIC_REGION_P(0);
     GenomicRegion *r2 = PG_GETARG_GENOMIC_REGION_P(1);
@@ -334,9 +311,7 @@ genomic_region_overlap(PG_FUNCTION_ARGS)
 
 /* Equality operator: region1 = region2. */
 PG_FUNCTION_INFO_V1(genomic_region_eq);
-
-Datum
-genomic_region_eq(PG_FUNCTION_ARGS)
+Datum genomic_region_eq(PG_FUNCTION_ARGS)
 {
     GenomicRegion *r1 = PG_GETARG_GENOMIC_REGION_P(0);
     GenomicRegion *r2 = PG_GETARG_GENOMIC_REGION_P(1);
@@ -355,9 +330,7 @@ genomic_region_eq(PG_FUNCTION_ARGS)
 
 /* Containment operator: region1 @> region2. */
 PG_FUNCTION_INFO_V1(genomic_region_contains);
-
-Datum
-genomic_region_contains(PG_FUNCTION_ARGS)
+Datum genomic_region_contains(PG_FUNCTION_ARGS)
 {
     GenomicRegion *r1 = PG_GETARG_GENOMIC_REGION_P(0);
     GenomicRegion *r2 = PG_GETARG_GENOMIC_REGION_P(1);
@@ -376,9 +349,7 @@ genomic_region_contains(PG_FUNCTION_ARGS)
 
 /* Contained-by operator: region1 <@ region2. */
 PG_FUNCTION_INFO_V1(genomic_region_contained_by);
-
-Datum
-genomic_region_contained_by(PG_FUNCTION_ARGS)
+Datum genomic_region_contained_by(PG_FUNCTION_ARGS)
 {
     GenomicRegion *r1 = PG_GETARG_GENOMIC_REGION_P(0);
     GenomicRegion *r2 = PG_GETARG_GENOMIC_REGION_P(1);
