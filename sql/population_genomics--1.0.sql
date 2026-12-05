@@ -163,22 +163,10 @@ RETURNS cstring
 AS 'MODULE_PATHNAME', 'dna_out'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
-CREATE FUNCTION dna_recv(internal)
-RETURNS dna
-AS 'MODULE_PATHNAME', 'dna_recv'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
-
-CREATE FUNCTION dna_send(dna)
-RETURNS bytea
-AS 'MODULE_PATHNAME', 'dna_send'
-LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
-
 CREATE TYPE dna (
     INTERNALLENGTH = variable,
     INPUT = dna_in,
     OUTPUT = dna_out,
-    RECEIVE = dna_recv,
-    SEND = dna_send,
     ALIGNMENT = int4,
     STORAGE = external
 );
