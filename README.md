@@ -42,6 +42,7 @@ Population_Genomics/
 │   ├── README.txt
 │   ├── schema.sql
 │   ├── load.sql
+│   ├── tables.sql
 │   ├── species.csv
 │   ├── individual.csv
 │   └── raw_seq.tsv.gz
@@ -243,9 +244,9 @@ The five SQL workloads are in `queries/`. Their execution plans and results are 
 
 ### Main observations
 
-- **Q1:** The GIN plan returned 48 matching wolves and ran approximately 8.62 times faster than the sequential-scan plan in the recorded run.
+- **Q1:** The GIN plan returned 48 matching wolves and ran approximately 9.16 times faster than the sequential-scan plan in the recorded run.
 - **Q2:** The three closest wolves to the selected reference individual all belonged to group 1.
-- **Q3:** The parallel plan was approximately 1.18 times faster in the recorded dataset run. The plan parallelized scans and joins; its final reference aggregate remained above the `Gather` node. Partial/final parallel aggregation was also verified separately with a larger synthetic workload.
+- **Q3:** The parallel plan launched three workers and parallelized scans and the join, but was approximately 1.5% slower than the serial plan in the recorded dataset run. The final reference aggregate remained above the `Gather` node, so this workload did not demonstrate partial/final parallel aggregation.
 - **Q4:** The five individuals with the highest unknown-position proportions were wolf IDs 40–44, all in group 1. This is an observed pattern in the supplied dataset and does not establish causality.
 - **Q5:** RLE genotype storage was approximately 91.93%–97.60% smaller than the corresponding text representation in the recorded measurements. DNA storage was close to its text representation in size.
 
