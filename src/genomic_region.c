@@ -1,39 +1,14 @@
-
 #include "postgres.h"
 #include "fmgr.h"
 #include "libpq/pqformat.h"
 #include "utils/builtins.h"
+#include "genomic_region.h"
 
 #include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 
 PG_MODULE_MAGIC;
-
-/*
- * Internal representation:
- * chromosome, inclusive start, inclusive end.
- */
-typedef struct GenomicRegion
-{
-    int32 chrom;
-    int32 start;
-    int32 end;
-} GenomicRegion;
-
-/* Datum conversion helpers for our pass-by-reference type. */
-#define DatumGetGenomicRegionP(X) \
-    ((GenomicRegion *) DatumGetPointer(X))
-
-#define GenomicRegionPGetDatum(X) \
-    PointerGetDatum(X)
-
-#define PG_GETARG_GENOMIC_REGION_P(n) \
-    DatumGetGenomicRegionP(PG_GETARG_DATUM(n))
-
-#define PG_RETURN_GENOMIC_REGION_P(x) \
-    return GenomicRegionPGetDatum(x)
-
 
 /* Validate a region and allocate its internal representation. */
 static GenomicRegion *

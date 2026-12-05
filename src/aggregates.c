@@ -1,45 +1,14 @@
-
 #include "postgres.h"
 #include "fmgr.h"
 #include "libpq/pqformat.h"
 #include "utils/memutils.h"
 #include "varatt.h"
+#include "dna.h"
+#include "genotype.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Keep this layout consistent with dna.c.
- */
-typedef struct Dna
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    char letters[FLEXIBLE_ARRAY_MEMBER];
-} Dna;
-
-
-/*
- * Keep these layouts consistent with genotype.c.
- */
-typedef struct GenotypeRun
-{
-    int32 length;
-    int32 value;
-} GenotypeRun;
-
-typedef struct Genotype
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    int32 nruns;
-    GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
-} Genotype;
 
 /*
  * Four counters per genomic position:

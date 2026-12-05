@@ -8,69 +8,14 @@
 #include "catalog/pg_type_d.h"
 #include "access/gin.h"
 #include "access/stratnum.h"
+#include "dna.h"
+#include "genomic_region.h"
+#include "genotype.h"
 
 #include <ctype.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
-
-/*
- * Keep this layout consistent with genomic_region.c and dna.c.
- */
-typedef struct GenomicRegion
-{
-    int32 chrom;
-    int32 start;
-    int32 end;
-} GenomicRegion;
-
-/*
- * Keep this layout consistent with dna.c.
- * DNA sequence letters are stored in uppercase.
- */
-typedef struct Dna
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    char letters[FLEXIBLE_ARRAY_MEMBER];
-} Dna;
-
-/*
- * Each run stores:
- *     length : number of consecutive positions
- *     value  : 0, 1, 2, or 3 (where 3 represents '?')
- *
- * Two int32 fields give each run a predictable 8-byte layout.
- */
-typedef struct GenotypeRun
-{
-    int32 length;
-    int32 value;
-} GenotypeRun;
-
-/*
- * Variable-length genotype representation.
- *
- * vl_len_ : PostgreSQL varlena header
- * chrom   : chromosome number
- * start   : inclusive genomic start
- * end     : inclusive genomic end
- * nruns   : number of RLE runs
- * runs    : consecutive genotype values
- */
-typedef struct Genotype
-{
-    int32 vl_len_;
-    int32 chrom;
-    int32 start;
-    int32 end;
-    int32 nruns;
-    GenotypeRun runs[FLEXIBLE_ARRAY_MEMBER];
-} Genotype;
-
-extern Datum genomic_region_in(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(genotype_in);
 PG_FUNCTION_INFO_V1(genotype_from_dna);

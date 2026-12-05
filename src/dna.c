@@ -293,7 +293,7 @@ Datum dna_length(PG_FUNCTION_ARGS)
 }
 
 /*
- * Return the DNA sequence corresponding to a requested genomic region.
+ * Return the DNA *pointer* value including the sequence letters corresponding to a requested genomic region.
  * The requested region must be fully contained in the DNA value.
  */
 PG_FUNCTION_INFO_V1(dna_substr);
@@ -350,12 +350,12 @@ Datum dna_substr(PG_FUNCTION_ARGS)
                            requested->end, header->end)));
     }
 
+    //space between requested start and dna start later use to determine from where to start the detoasting
     offset = (int64) requested->start - (int64) header->start;
     requested_length =(int64) requested->end - (int64) requested->start + 1;
 
     //ensure the requested length is within the bounds of the dna sequence
-    if (offset + requested_length > sequence_length ||
-        (int64) offsetof(Dna, letters) + offset > INT32_MAX)
+    if (offset + requested_length > sequence_length)
     {
         pfree(header);
         ereport(ERROR,
@@ -363,11 +363,7 @@ Datum dna_substr(PG_FUNCTION_ARGS)
                  errmsg("invalid DNA substring boundaries")));
     }
 
-    /*
-     * Fetch only the requested letters from the DNA payload.
-     * With STORAGE = external, PostgreSQL can retrieve this slice
-     * without decompressing the complete sequence.
-     */
+    //get only required letters from the dna sequence
     sequence_slice = PG_DETOAST_DATUM_SLICE(datum,(int32) (offsetof(Dna, letters) - VARHDRSZ + offset),
         (int32) requested_length);
 
@@ -375,7 +371,6 @@ Datum dna_substr(PG_FUNCTION_ARGS)
     {
         pfree(sequence_slice);
         pfree(header);
-
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("unexpected DNA substring size")));
@@ -390,6 +385,6 @@ Datum dna_substr(PG_FUNCTION_ARGS)
 
     pfree(sequence_slice);
     pfree(header);
-
+    
     PG_RETURN_DNA_P(result);
 }
