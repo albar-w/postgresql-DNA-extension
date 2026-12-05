@@ -44,11 +44,12 @@ static int32 dna_raw_sequence_length(Datum datum)
     return (int32) (raw_size - metadata_size);
 }
 
-/* Fetch and validate the fixed-size metadata prefix of a DNA value. */
+// Fetch and validate the fixed-size metadata prefix of a DNA value.
 static Dna * dna_metadata_slice(Datum datum)
 {
     Size metadata_size = offsetof(Dna, letters) - VARHDRSZ;
     Dna *header;
+    //detoast only the region section, not the letters
     header = (Dna *) PG_DETOAST_DATUM_SLICE(datum, 0, (int32) metadata_size);
     if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
     {
@@ -241,42 +242,40 @@ Datum dna_out(PG_FUNCTION_ARGS)
     PG_RETURN_CSTRING(result);
 }
 
-/* SQL constructor: dna(region, letters). */
+// SQL constructor: dna(region, letters).
 PG_FUNCTION_INFO_V1(dna_constructor);
 Datum dna_constructor(PG_FUNCTION_ARGS)
 {
     GenomicRegion *region = PG_GETARG_GENOMIC_REGION_P(0);
-    text *sequence_text = PG_GETARG_TEXT_PP(1);
-    int32 len = VARSIZE_ANY_EXHDR(sequence_text);
-    char *letters = VARDATA_ANY(sequence_text);
+    text *sequence_text = PG_GETARG_TEXT_PP(1);//text is the sql type, varlena, no null term, points to header not letter
+    int32 len = VARSIZE_ANY_EXHDR(sequence_text);//
+    char *letters = VARDATA_ANY(sequence_text);//poiints to letters 
     Dna *result;
 
-    result = dna_make(region->chrom, region->start, region->end,
-                      letters, len);
+    result = dna_make(region->chrom, region->start, region->end,letters, len);
 
     PG_FREE_IF_COPY(sequence_text, 1);
-
     PG_RETURN_DNA_P(result);
 }
 
-/* Return the genomic region associated with a DNA value. */
+// Return the genomic region associated with a DNA value without detoasting completely 
 PG_FUNCTION_INFO_V1(dna_region);
 Datum dna_region(PG_FUNCTION_ARGS)
 {
+    //pg_getarg_datum so that no detoast
     Datum datum = PG_GETARG_DATUM(0);
     Dna *header;
     Datum result;
-
+    //get only region
     header = dna_metadata_slice(datum);
 
     result = DirectFunctionCall3(
         genomic_region_constructor,
-        Int32GetDatum(header->chrom),
+        Int32GetDatum(header->chrom),//change int into datum
         Int32GetDatum(header->start),
         Int32GetDatum(header->end));
 
     pfree(header);
-
     return result;
 }
 
@@ -288,8 +287,8 @@ PG_FUNCTION_INFO_V1(dna_length);
 Datum dna_length(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
+    //just detoastes the vl_len header 
     int32 len = dna_raw_sequence_length(datum);
-
     PG_RETURN_INT32(len);
 }
 
@@ -297,11 +296,10 @@ Datum dna_length(PG_FUNCTION_ARGS)
  * Return the DNA sequence corresponding to a requested genomic region.
  * The requested region must be fully contained in the DNA value.
  */
-
 PG_FUNCTION_INFO_V1(dna_substr);
 Datum dna_substr(PG_FUNCTION_ARGS)
 {
-    Datum datum = PG_GETARG_DATUM(0);
+    Datum datum = PG_GETARG_DATUM(0);//dna not detoasted
     GenomicRegion *requested = PG_GETARG_GENOMIC_REGION_P(1);
 
     Dna *header;
@@ -311,14 +309,10 @@ Datum dna_substr(PG_FUNCTION_ARGS)
     int64 requested_length;
     Dna *result;
 
-    /*
-     * Read only the metadata first. The complete sequence is not
-     * fetched just to validate the requested genomic coordinates.
-     */
     header = dna_metadata_slice(datum);
-
     sequence_length = dna_raw_sequence_length(datum);
 
+    //ensure same chromosome in dna and region requested
     if (requested->chrom != header->chrom)
     {
         ereport(ERROR,
@@ -328,6 +322,7 @@ Datum dna_substr(PG_FUNCTION_ARGS)
                            requested->chrom, header->chrom)));
     }
 
+    //prevention check
     if (requested->start > requested->end)
     {
         ereport(ERROR,
@@ -356,17 +351,13 @@ Datum dna_substr(PG_FUNCTION_ARGS)
     }
 
     offset = (int64) requested->start - (int64) header->start;
-    requested_length =
-        (int64) requested->end - (int64) requested->start + 1;
+    requested_length =(int64) requested->end - (int64) requested->start + 1;
 
-    if (offset < 0 ||
-        requested_length <= 0 ||
-        offset + requested_length > sequence_length ||
-        (int64) offsetof(Dna, letters) + offset > INT32_MAX ||
-        requested_length > INT32_MAX)
+    //ensure the requested length is within the bounds of the dna sequence
+    if (offset + requested_length > sequence_length ||
+        (int64) offsetof(Dna, letters) + offset > INT32_MAX)
     {
         pfree(header);
-
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("invalid DNA substring boundaries")));
@@ -377,9 +368,7 @@ Datum dna_substr(PG_FUNCTION_ARGS)
      * With STORAGE = external, PostgreSQL can retrieve this slice
      * without decompressing the complete sequence.
      */
-    sequence_slice = PG_DETOAST_DATUM_SLICE(
-        datum,
-        (int32) (offsetof(Dna, letters) - VARHDRSZ + offset),
+    sequence_slice = PG_DETOAST_DATUM_SLICE(datum,(int32) (offsetof(Dna, letters) - VARHDRSZ + offset),
         (int32) requested_length);
 
     if ((int64) VARSIZE_ANY_EXHDR(sequence_slice) != requested_length)
