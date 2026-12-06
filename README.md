@@ -3,6 +3,7 @@
 **Course:** INFO-H417 — Database System Architecture  
 **Academic year:** 2026–2027  
 **Project:** Population Genomics
+**Students:** Albar Wahab (647018), Helin Mazi (648370), Renata Espinosa (649396), Yagmur Guzeler (651236)
 
 ## 1. Overview
 

@@ -106,7 +106,7 @@ static ReferenceState *reference_state_create(MemoryContext context,
 static ReferenceState *reference_state_copy(MemoryContext context, const ReferenceState *source)
 {
     Size size = reference_state_size(source->sequence_length);
-    copy = MemoryContextAlloc(context, size);
+    ReferenceState *copy = MemoryContextAlloc(context, size);
 
     memcpy(copy, source, size);
 
