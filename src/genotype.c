@@ -777,9 +777,9 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(matches);
 }
 
-//Generate a compact hash key for a chromosome, genomic position, and concrete genotype value.
- * Generate a compact hash key for a chromosome, genomic position,
-static uint32 genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
+/* Generate a compact hash key for chromosome, position, and genotype value. */
+static uint32
+genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
 {
     uint32 hash = 2166136261U;
 
