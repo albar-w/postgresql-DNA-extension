@@ -1,0 +1,56 @@
+Q2: Rank wolves by aggregate genetic distance from wolf 1
+Execution plan and top 15 wolves
+                                                                                    QUERY PLAN
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=475.88..475.91 rows=13 width=47) (actual time=11.278..11.281 rows=15 loops=1)
+   Buffers: shared hit=3602
+   ->  Sort  (cost=475.88..475.91 rows=13 width=47) (actual time=11.278..11.279 rows=15 loops=1)
+         Sort Key: ranked_wolves.distance, ranked_wolves.wolf_id
+         Sort Method: top-N heapsort  Memory: 26kB
+         Buffers: shared hit=3602
+         ->  Subquery Scan on ranked_wolves  (cost=475.12..475.64 rows=13 width=47) (actual time=5.891..11.242 rows=299 loops=1)
+               Buffers: shared hit=3596
+               ->  GroupAggregate  (cost=475.12..475.41 rows=13 width=16) (actual time=5.884..11.139 rows=299 loops=1)
+                     Group Key: candidate.id, i.grp
+                     Buffers: shared hit=3596
+                     ->  Sort  (cost=475.12..475.15 rows=13 width=1930) (actual time=5.852..5.878 rows=897 loops=1)
+                           Sort Key: candidate.id, i.grp
+                           Sort Method: quicksort  Memory: 1482kB
+                           Buffers: shared hit=3563
+                           ->  Nested Loop  (cost=224.84..474.88 rows=13 width=1930) (actual time=0.187..5.259 rows=897 loops=1)
+                                 Buffers: shared hit=3560
+                                 ->  Index Scan using individual_pkey on individual i  (cost=0.28..8.29 rows=1 width=6) (actual time=0.001..0.001 rows=1 loops=1)
+                                       Index Cond: (id = 1)
+                                       Buffers: shared hit=3
+                                 ->  Nested Loop  (cost=224.56..466.46 rows=13 width=1932) (actual time=0.185..5.215 rows=897 loops=1)
+                                       Buffers: shared hit=3557
+                                       ->  Hash Join  (cost=224.29..458.90 rows=24 width=1930) (actual time=0.178..4.778 rows=1020 loops=1)
+                                             Hash Cond: ((region(g.gt))::text = (region(g_1.gt))::text)
+                                             Buffers: shared hit=497
+                                             ->  Seq Scan on individual_genotype g  (cost=0.00..220.20 rows=1620 width=965) (actual time=0.001..0.085 rows=1620 loops=1)
+                                                   Buffers: shared hit=204
+                                             ->  Hash  (cost=224.25..224.25 rows=3 width=965) (actual time=0.160..0.160 rows=3 loops=1)
+                                                   Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                                                   Buffers: shared hit=204
+                                                   ->  Seq Scan on individual_genotype g_1  (cost=0.00..224.25 rows=3 width=965) (actual time=0.014..0.142 rows=3 loops=1)
+                                                         Filter: (ind_id = 1)
+                                                         Rows Removed by Filter: 1617
+                                                         Buffers: shared hit=204
+                                       ->  Index Scan using individual_pkey on individual candidate  (cost=0.28..0.31 rows=1 width=6) (actual time=0.000..0.000 rows=1 loops=1020)
+                                             Index Cond: (id = g.ind_id)
+                                             Filter: ((id <> 1) AND (species = 1))
+                                             Rows Removed by Filter: 0
+                                             Buffers: shared hit=3060
+ Planning:
+   Buffers: shared hit=276 read=2 dirtied=1 written=2
+ Planning Time: 0.377 ms
+ Execution Time: 11.524 ms
+(43 rows)
+
+Top three wolves and group comparison
+ wolf_id | wolf_group | genetic_distance | same_group_as_reference
+---------+------------+------------------+-------------------------
+       7 |          1 |         0.001427 | t
+      26 |          1 |         0.001496 | t
+      55 |          1 |         0.002033 | t
+(3 rows)

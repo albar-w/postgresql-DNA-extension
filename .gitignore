@@ -1,0 +1,12 @@
+# PostgreSQL compiled extension artifacts
+*.o
+*.bc
+*.so
+*.dylib
+*.a
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
