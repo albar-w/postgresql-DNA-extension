@@ -5,21 +5,14 @@
 #include "varatt.h"
 #include "dna.h"
 #include "genotype.h"
-<<<<<<< HEAD
-
-=======
->>>>>>> albar/project-refinements
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
 
-<<<<<<< HEAD
-=======
 #define REFERENCE_STATE_MAGIC 0x52454631
 #define REFERENCE_STATE_VERSION 1
 #define GENETIC_DISTANCE_STATE_MAGIC 0x47445331
 #define GENETIC_DISTANCE_STATE_VERSION 1
->>>>>>> albar/project-refinements
 /*
  * Four counters per genomic position:
  *   0 = A

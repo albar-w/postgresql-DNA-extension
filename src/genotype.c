@@ -33,7 +33,7 @@ PG_FUNCTION_INFO_V1(genotype_gin_extract_value);
 PG_FUNCTION_INFO_V1(genotype_gin_extract_query);
 PG_FUNCTION_INFO_V1(genotype_gin_consistent);
 
-/* Convert a genotype character into its internal value. */
+// Convert a genotype character into its internal value.
 static int32 genotype_decode(char c)
 {
     switch (c)
@@ -52,11 +52,11 @@ static int32 genotype_decode(char c)
                      errmsg("invalid genotype character: \"%c\"", c),
                      errdetail("Genotypes may contain only 0, 1, 2, and ?.")));
     }
-
+    //silences compiler warnings 
     pg_unreachable();
 }
 
-/* Convert an internal value into its textual representation. */
+// Convert internal value into its char representation.
 static char genotype_encode(int32 value)
 {
     switch (value)
@@ -74,132 +74,108 @@ static char genotype_encode(int32 value)
                     (errcode(ERRCODE_DATA_CORRUPTED),
                      errmsg("invalid internal genotype value")));
     }
-
     pg_unreachable();
 }
 
-/*
- * Validate genomic coordinates and calculate the expected number
- * of genotype positions.
- */
+//Ensure valid values for genomic region, return expected length of genotype
+//from the values of the genomic region, calculate the expected length of the genotype
 static int64 genotype_region_length(int32 chrom, int32 start, int32 end)
 {
     int64 length;
-
     if (chrom < 1 || start < 1 || end < start)
         ereport(ERROR,
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                  errmsg("invalid genomic region for genotype")));
-
+    //same logic as for dna region length
     length = (int64) end - (int64) start + 1;
-
+    //guardrail added to prevent overflow
     if (length > INT_MAX)
         ereport(ERROR,
                 (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
                  errmsg("genotype region is too large")));
-
     return length;
 }
 
+//returns length of the genotype from genotype struct and checks that it matches expected size.
 static int64 genotype_validate_metadata(const Genotype *genotype, Size total_size)
 {
     Size expected_size;
-
+    
+    //guardrail, total size should be at least the size up to the runs array
     if (total_size < offsetof(Genotype, runs))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype datum header")));
-
-    if (genotype->chrom <= 0 ||
-        genotype->start <= 0 ||
-        genotype->end < genotype->start ||
-        genotype->nruns <= 0)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype metadata")));
-
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED), errmsg("invalid genotype datum header")));
+    //guardrail, ensure valid values for genomic region
+    if (genotype->chrom <= 0 ||genotype->start <= 0 ||genotype->end < genotype->start ||genotype->nruns <= 0)
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype metadata")));
+    //guardrail, ensure valid number of runs
     if ((Size) genotype->nruns >
         (MaxAllocSize - offsetof(Genotype, runs)) /
         sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("invalid genotype run count")));
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype run count")));
 
-    expected_size = offsetof(Genotype, runs) +
-                    (Size) genotype->nruns * sizeof(GenotypeRun);
+     //expected size of the genotype, including the runs array   
+    expected_size = offsetof(Genotype, runs) + (Size) genotype->nruns * sizeof(GenotypeRun);
 
     if (total_size != expected_size)
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("incorrect genotype datum size")));
 
+   
     return (int64) genotype->end - genotype->start + 1;
 }
 
+//check all values of genotype inclduing runs array
 void genotype_validate(const Genotype *genotype)
 {
     int64 expected_length;
     int64 total_length = 0;
     int32 i;
-
-    expected_length = genotype_validate_metadata(
-        genotype, (Size) VARSIZE(genotype));
-
+    //get size and ensure valid values for eveyrthing except runs array
+    expected_length = genotype_validate_metadata(genotype, (Size) VARSIZE(genotype));
+    //checking runs array
     for (i = 0; i < genotype->nruns; i++)
     {
+        //ensure that value is 0,1,3 and that length makes sense 
         const GenotypeRun *run = &genotype->runs[i];
-
         if (run->length <= 0 || run->value < 0 || run->value > 3)
             ereport(ERROR,
                     (errcode(ERRCODE_DATA_CORRUPTED),
                      errmsg("invalid genotype run")));
-
-        if (i > 0 &&
-            run->value == genotype->runs[i - 1].value)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("non-canonical genotype: adjacent runs have equal values")));
+        //ensure that runs are not adjacent and have different values. Efficiency check
+        if (i > 0 && run->value == genotype->runs[i - 1].value)
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("non-canonical genotype: adjacent runs have equal values")));
 
         total_length += run->length;
-
-        if (total_length > expected_length)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("genotype runs exceed genomic region length")));
     }
-
+    //guardrail, ensure that total length does not exceed expected length
     if (total_length != expected_length)
         ereport(ERROR,
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("genotype runs do not cover the genomic region")));
 }
 
+//get metadata slice of genotype and validate it
 static Genotype * genotype_metadata_slice(Datum datum)
 {
+    //metadata minus varlena header
     Size metadata_size = offsetof(Genotype, runs) - VARHDRSZ;
     Genotype *header;
-
-    header = (Genotype *) PG_DETOAST_DATUM_SLICE(
-        datum, 0, (int32) metadata_size);
-
+    //detoast only the header
+    header = (Genotype *) PG_DETOAST_DATUM_SLICE(datum, 0, (int32) metadata_size);
+    //guardrail, ensure that the size of the header is the same as the metadata size
     if ((Size) VARSIZE_ANY_EXHDR(header) != metadata_size)
     {
         pfree(header);
-
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("unexpected genotype metadata size")));
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("unexpected genotype metadata size")));
     }
-
+    //validate the metadata
     genotype_validate_metadata(header, toast_raw_datum_size(datum));
 
     return header;
 }
 
-/*
- * Construct a genotype from an uncompressed sequence.
- * The sequence is validated and compressed into runs.
- */
+//Construct a genotype from a sequence
 static Genotype * genotype_make(int32 chrom, int32 start, int32 end, const char *sequence, int32 sequence_length)
 {
     int64 expected_length;
@@ -210,34 +186,28 @@ static Genotype * genotype_make(int32 chrom, int32 start, int32 end, const char 
 
     expected_length = genotype_region_length(chrom, start, end);
 
-    if (sequence_length <= 0 ||
-        expected_length != sequence_length)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("genotype length does not match genomic region"),
-                 errdetail("Region length is " INT64_FORMAT
+    if (sequence_length <= 0 ||expected_length != sequence_length)
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("genotype length does not match genomic region"),
+                errdetail("Region length is " INT64_FORMAT
                            " but genotype length is %d.",
                            expected_length, sequence_length)));
 
-    /* First pass: validate the sequence and count its runs. */
+    // check that values in sequence are valid, count nruns to pass correct size to palloc
     for (i = 0; i < sequence_length; i++)
     {
         int32 value = genotype_decode(sequence[i]);
-
-        if (i == 0 || value != genotype_decode(sequence[i - 1]))
+        if (i == 0 || value != genotype_decode(sequence[i - 1]))//current val diff from previous = new run
             nruns++;
     }
 
+    //guardrail, ensure that nruns does not exceed the max allowed
     if ((Size) nruns >
         (MaxAllocSize - offsetof(Genotype, runs)) / sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                 errmsg("genotype value is too large")));
+        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED), errmsg("genotype value is too large")));
 
-    total_size = offsetof(Genotype, runs) +
-                 (Size) nruns * sizeof(GenotypeRun);
+    total_size = offsetof(Genotype, runs) +(Size) nruns * sizeof(GenotypeRun);
 
-    result = (Genotype *) palloc0(total_size);
+    result = (Genotype *) palloc0(total_size);//palloc0 initializes the memory 
     SET_VARSIZE(result, total_size);
 
     result->chrom = chrom;
@@ -245,22 +215,22 @@ static Genotype * genotype_make(int32 chrom, int32 start, int32 end, const char 
     result->end = end;
     result->nruns = nruns;
 
-    /* Second pass: populate the RLE representation. */
+    //reset nruns, Second pass: populate the RLE representation. 
     nruns = -1;
 
     for (i = 0; i < sequence_length; i++)
     {
         int32 value = genotype_decode(sequence[i]);
-
-        if (i == 0 ||
-            value != genotype_decode(sequence[i - 1]))
+        //if first run (represents one nrun) or change of nrun by old_val != new_val, update array 
+        if (i == 0 ||value != genotype_decode(sequence[i - 1]))
         {
             nruns++;
+            //add valuees to varlena array of type GenotypeRun
             result->runs[nruns].length = 1;
             result->runs[nruns].value = value;
         }
         else
-        {
+        {   //if same run, increment length
             result->runs[nruns].length++;
         }
     }
@@ -285,31 +255,20 @@ static Genotype * genotype_make_runs(int32 chrom, int32 start, int32 end, int32 
     expected_length = genotype_region_length(chrom, start, end);
 
     if (nruns <= 0)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                 errmsg("genotype must contain at least one run")));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("genotype must contain at least one run")));
+    //guardrail, ensure that nruns does not exceed the max allowed
+    if ((Size) nruns >(MaxAllocSize - offsetof(Genotype, runs)) / sizeof(GenotypeRun))
+        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),errmsg("genotype value is too large")));
 
-    if ((Size) nruns >
-        (MaxAllocSize - offsetof(Genotype, runs)) / sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                 errmsg("genotype value is too large")));
-
+    //check that runs are valid and do not exceed expected length
     for (i = 0; i < nruns; i++)
     {
-        if (runs[i].length <= 0 ||
-            runs[i].value < 0 || runs[i].value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                     errmsg("invalid genotype run")));
-
+        if (runs[i].length <= 0 ||runs[i].value < 0 || runs[i].value > 3)
+            ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("invalid genotype run")));
         if (i > 0 && runs[i].value == runs[i - 1].value)
-            ereport(ERROR,
-                    (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                     errmsg("adjacent genotype runs must have different values")));
+            ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("adjacent genotype runs must have different values")));
 
         total_length += runs[i].length;
-
         if (total_length > expected_length)
             ereport(ERROR,
                     (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
@@ -317,12 +276,10 @@ static Genotype * genotype_make_runs(int32 chrom, int32 start, int32 end, int32 
     }
 
     if (total_length != expected_length)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                 errmsg("genotype runs do not cover the genomic region")));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("genotype runs do not cover the genomic region")));
 
-    total_size = offsetof(Genotype, runs) +
-                 (Size) nruns * sizeof(GenotypeRun);
+    //get the size of the genotype, including the runs array
+    total_size = offsetof(Genotype, runs) +(Size) nruns * sizeof(GenotypeRun);
 
     result = (Genotype *) palloc(total_size);
     SET_VARSIZE(result, total_size);
@@ -331,20 +288,16 @@ static Genotype * genotype_make_runs(int32 chrom, int32 start, int32 end, int32 
     result->start = start;
     result->end = end;
     result->nruns = nruns;
-
-    memcpy(result->runs, runs,
-           (Size) nruns * sizeof(GenotypeRun));
+    //copy the runs array to the genotype struct in varlena array result->runs
+    memcpy(result->runs, runs,(Size) nruns * sizeof(GenotypeRun));
 
     return result;
 }
 
 /*
  * Text input format:
- *
  *     chromosome:start-end GENOTYPE
- *
  * Example:
- *
  *     1:1-10 00100001?0
  */
 Datum genotype_in(PG_FUNCTION_ARGS)
@@ -371,8 +324,7 @@ Datum genotype_in(PG_FUNCTION_ARGS)
         separator++;
 
     if (*separator == '\0')
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+        ereport(ERROR,(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                  errmsg("invalid input syntax for genotype"),
                  errdetail("Expected format: chromosome:start-end GENOTYPE.")));
 
@@ -397,9 +349,7 @@ Datum genotype_in(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
                  errmsg("genotype sequence cannot be empty")));
 
-    region_datum = DirectFunctionCall1(
-        genomic_region_in,
-        CStringGetDatum(region_text));
+    region_datum = DirectFunctionCall1(genomic_region_in,CStringGetDatum(region_text));
 
     region = (GenomicRegion *) DatumGetPointer(region_datum);
 
