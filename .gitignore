@@ -11,3 +11,4 @@
 # Editor
 .vscode/
 results_rerun/
+*.gz
