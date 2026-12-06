@@ -238,12 +238,7 @@ static Genotype * genotype_make(int32 chrom, int32 start, int32 end, const char 
     return result;
 }
 
-/*
- * Construct a genotype directly from binary run data.
- * This validates that the runs form a canonical representation:
- * positive lengths, valid values, no adjacent equal runs, and
- * a total length matching the genomic region.
- */
+
 static Genotype * genotype_make_runs(int32 chrom, int32 start, int32 end, int32 nruns, const GenotypeRun *runs)
 {
     int64 expected_length;
@@ -411,17 +406,7 @@ Datum genotype_out(PG_FUNCTION_ARGS)
     PG_RETURN_CSTRING(output);
 }
 
-/*
- * Binary receive format:
- *
- *     int32 chromosome
- *     int32 start
- *     int32 end
- *     int32 number_of_runs
- *     repeated:
- *         int32 run_length
- *         int32 run_value
- */
+
 Datum genotype_recv(PG_FUNCTION_ARGS)
 {
     StringInfo buffer = (StringInfo) PG_GETARG_POINTER(0);
@@ -434,9 +419,7 @@ Datum genotype_recv(PG_FUNCTION_ARGS)
     int32 i;
 
     if (buffer->len - buffer->cursor < 16)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                 errmsg("incomplete binary genotype header")));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("incomplete binary genotype header")));
 
     chrom = (int32) pq_getmsgint(buffer, 4);
     start = (int32) pq_getmsgint(buffer, 4);
@@ -446,15 +429,11 @@ Datum genotype_recv(PG_FUNCTION_ARGS)
     if (nruns <= 0 ||
         (Size) nruns >
         (MaxAllocSize - offsetof(Genotype, runs)) / sizeof(GenotypeRun))
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                 errmsg("invalid number of genotype runs")));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("invalid number of genotype runs")));
 
     if ((int64) (buffer->len - buffer->cursor) !=
         (int64) nruns * 8)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
-                 errmsg("incorrect binary genotype payload length")));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),errmsg("incorrect binary genotype payload length")));
 
     runs = (GenotypeRun *) palloc(
         (Size) nruns * sizeof(GenotypeRun));
@@ -502,12 +481,6 @@ Datum genotype_send(PG_FUNCTION_ARGS)
     PG_RETURN_BYTEA_P(pq_endtypsend(&buffer));
 }
 
-/*
- * Return the genomic region covered by a genotype.
- *
- * The existing genomic_region input function is reused to construct
- * the result, avoiding duplication of its internal representation.
- */
 Datum genotype_region(PG_FUNCTION_ARGS)
 {
     Datum datum = PG_GETARG_DATUM(0);
@@ -516,20 +489,13 @@ Datum genotype_region(PG_FUNCTION_ARGS)
 
     header = genotype_metadata_slice(datum);
 
-    result = DirectFunctionCall3(
-        genomic_region_constructor,
-        Int32GetDatum(header->chrom),
-        Int32GetDatum(header->start),
-        Int32GetDatum(header->end));
-
+    result = DirectFunctionCall3(genomic_region_constructor,Int32GetDatum(header->chrom),Int32GetDatum(header->start),Int32GetDatum(header->end));
     pfree(header);
-
     PG_RETURN_DATUM(result);
 }
 
 /*
  * Return the number of genomic positions covered by a genotype.
- *
  * This reads only the genomic coordinates from the genotype header.
  * It does not expand or inspect the RLE runs.
  */
@@ -549,16 +515,7 @@ Datum genotype_length(PG_FUNCTION_ARGS)
     PG_RETURN_INT32((int32) result);
 }
 
-/*
- * Return the genotype value at an absolute genomic position.
- *
- * The RLE runs are traversed directly. The full genotype sequence
- * is never expanded.
- *
- * Values:
- *     0, 1, 2 -> returned as smallint
- *     3       -> returned as SQL NULL (unknown genotype)
- */
+
 Datum genotype_get(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
@@ -597,9 +554,7 @@ Datum genotype_get(PG_FUNCTION_ARGS)
         }
     }
 
-    ereport(ERROR,
-            (errcode(ERRCODE_DATA_CORRUPTED),
-             errmsg("genotype runs do not cover the requested position")));
+    ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("genotype runs do not cover the requested position")));
 
     PG_RETURN_NULL();
 }
@@ -672,17 +627,7 @@ Datum genotype_substr(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(result);
 }
 
-/*
- * Count occurrences of 0, 1, 2, and ? in an RLE genotype.
- *
- * The returned bigint array uses this order:
- *     [1] number of 0 values
- *     [2] number of 1 values
- *     [3] number of 2 values
- *     [4] number of unknown (?) values
- *
- * Counts are calculated directly from the RLE runs.
- */
+//Count occurrences of 0, 1, 2, and ? in an RLE genotype.
 Datum genotype_counts(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
@@ -698,9 +643,7 @@ Datum genotype_counts(PG_FUNCTION_ARGS)
         int32 value = genotype->runs[i].value;
 
         if (value < 0 || value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid internal genotype value")));
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid internal genotype value")));
 
         counts[value] += genotype->runs[i].length;
     }
@@ -721,22 +664,7 @@ Datum genotype_counts(PG_FUNCTION_ARGS)
     PG_RETURN_ARRAYTYPE_P(result);
 }
 
-/*
- * Check whether a genotype contains a genotype pattern.
- *
- * The pattern must lie entirely inside the left-hand genotype
- * and must be on the same chromosome.
- *
- * Pattern values:
- *     0, 1, 2 -> exact match required
- *     3       -> wildcard (matches any value)
- *
- * A concrete pattern value never matches an unknown value in
- * the left-hand genotype.
- *
- * Both genotypes are traversed directly through their RLE runs.
- * Neither sequence is expanded.
- */
+//Check whether a genotype contains a genotype pattern.
 Datum genotype_contains(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
@@ -769,9 +697,7 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
         int32 run_length = genotype->runs[genotype_run].length;
 
         if (run_length <= 0)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid genotype run length")));
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype run length")));
 
         if (skip < run_length)
         {
@@ -784,9 +710,7 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
     }
 
     if (genotype_run >= genotype->nruns)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("genotype runs do not cover the pattern region")));
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("genotype runs do not cover the pattern region")));
 
     /* Compare pattern runs against the corresponding genotype runs. */
     for (pattern_run = 0;
@@ -798,9 +722,7 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
 
         if (pattern_remaining <= 0 ||
             pattern_value < 0 || pattern_value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid pattern genotype run")));
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid pattern genotype run")));
 
         while (pattern_remaining > 0)
         {
@@ -809,25 +731,19 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
             int64 compared_length;
 
             if (genotype_run >= genotype->nruns)
-                ereport(ERROR,
-                        (errcode(ERRCODE_DATA_CORRUPTED),
-                         errmsg("genotype runs do not cover the pattern region")));
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("genotype runs do not cover the pattern region")));
 
             genotype_value = genotype->runs[genotype_run].value;
 
             if (genotype_value < 0 || genotype_value > 3)
-                ereport(ERROR,
-                        (errcode(ERRCODE_DATA_CORRUPTED),
-                         errmsg("invalid genotype run value")));
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype run value")));
 
             genotype_remaining =
                 (int64) genotype->runs[genotype_run].length -
                 genotype_run_offset;
 
             if (genotype_remaining <= 0)
-                ereport(ERROR,
-                        (errcode(ERRCODE_DATA_CORRUPTED),
-                         errmsg("invalid genotype run length")));
+                ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype run length")));
 
             compared_length =
                 pattern_remaining < genotype_remaining
@@ -861,14 +777,8 @@ Datum genotype_contains(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(matches);
 }
 
-/*
+//Generate a compact hash key for a chromosome, genomic position, and concrete genotype value.
  * Generate a compact hash key for a chromosome, genomic position,
- * and concrete genotype value.
- *
- * Hash collisions can produce extra GIN candidates, but cannot
- * produce false negatives. The exact containment operator rechecks
- * every candidate.
- */
 static uint32 genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
 {
     uint32 hash = 2166136261U;
@@ -880,12 +790,9 @@ static uint32 genotype_gin_key_hash(int32 chrom, int32 position, int32 value)
     return hash;
 }
 
-/*
- * Extract index keys from a stored genotype.
- *
- * Only concrete alleles 1 and 2 are indexed.
- * Alleles 0 and ? are deliberately omitted.
- */
+//Extract index keys from a stored genotype.
+//Only concrete alleles 1 and 2 are indexed.
+//Alleles 0 and ? are deliberately omitted.
 Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
 {
     Genotype *genotype = (Genotype *) PG_GETARG_VARLENA_P(0);
@@ -908,9 +815,7 @@ Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
         int32 value = genotype->runs[i].value;
 
         if (run_length <= 0 || value < 0 || value > 3)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATA_CORRUPTED),
-                     errmsg("invalid genotype run in GIN extraction")));
+            ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("invalid genotype run in GIN extraction")));
 
         if (value == 1 || value == 2)
             key_count += run_length;
@@ -919,9 +824,7 @@ Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
     }
 
     if (position != (int64) genotype->end + 1)
-        ereport(ERROR,
-                (errcode(ERRCODE_DATA_CORRUPTED),
-                 errmsg("genotype runs do not cover the declared region")));
+        ereport(ERROR,(errcode(ERRCODE_DATA_CORRUPTED),errmsg("genotype runs do not cover the declared region")));
 
     if (key_count == 0)
     {
@@ -931,9 +834,7 @@ Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
 
     if (key_count > INT_MAX ||
         !AllocSizeIsValid((Size) key_count * sizeof(Datum)))
-        ereport(ERROR,
-                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                 errmsg("too many GIN keys for genotype")));
+        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),errmsg("too many GIN keys for genotype")));
 
     entries = (Datum *) palloc((Size) key_count * sizeof(Datum));
 
@@ -971,10 +872,8 @@ Datum genotype_gin_extract_value(PG_FUNCTION_ARGS)
 
 /*
  * Extract query keys from the right-hand genotype pattern.
- *
  * Concrete 1 and 2 positions become required index keys.
  * Zeroes and wildcards are left to the exact recheck.
- *
  * If no concrete nonzero keys exist, every row must be considered.
  */
 Datum genotype_gin_extract_query(PG_FUNCTION_ARGS)
@@ -1102,10 +1001,7 @@ Datum genotype_gin_consistent(PG_FUNCTION_ARGS)
     int32 i;
 
     if (strategy != 1)
-        ereport(ERROR,
-                (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                 errmsg("unsupported genotype GIN strategy: %d",
-                        (int) strategy)));
+        ereport(ERROR,(errcode(ERRCODE_INVALID_PARAMETER_VALUE),errmsg("unsupported genotype GIN strategy: %d",(int) strategy)));
 
     *recheck = true;
 
@@ -1151,7 +1047,7 @@ Datum genotype_from_dna(PG_FUNCTION_ARGS)
     GenotypeRun *runs;
     Genotype *result;
 
-    /* All inputs must describe exactly the same genomic region. */
+    //All inputs must describe exactly the same genomic region. */
     if (copy1->chrom != copy2->chrom ||
         copy1->chrom != reference->chrom ||
         copy1->start != copy2->start ||
@@ -1162,10 +1058,6 @@ Datum genotype_from_dna(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
                  errmsg("DNA inputs must cover exactly the same genomic region")));
 
-    /*
-     * The inputs have been detoasted by PG_GETARG_VARLENA_P,
-     * so their sequence lengths can be read from their varlena sizes.
-     */
     length1 = VARSIZE(copy1) - (int32) offsetof(Dna, letters);
     length2 = VARSIZE(copy2) - (int32) offsetof(Dna, letters);
     reference_length =
@@ -1187,7 +1079,7 @@ Datum genotype_from_dna(PG_FUNCTION_ARGS)
                 (errcode(ERRCODE_DATA_CORRUPTED),
                  errmsg("DNA sequence length does not match its genomic region")));
 
-    /* First pass: count the number of RLE runs. */
+    // First pass: count the number of RLE runs. */
     for (i = 0; i < sequence_length; i++)
     {
         char base1 = copy1->letters[i];
@@ -1206,16 +1098,13 @@ Datum genotype_from_dna(PG_FUNCTION_ARGS)
         previous_value = value;
     }
 
-    if ((Size) nruns >
-        (MaxAllocSize / sizeof(GenotypeRun)))
-        ereport(ERROR,
-                (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                 errmsg("genotype run data is too large")));
+    if ((Size) nruns >(MaxAllocSize / sizeof(GenotypeRun)))
+        ereport(ERROR,(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),errmsg("genotype run data is too large")));
 
     runs = (GenotypeRun *) palloc(
         (Size) nruns * sizeof(GenotypeRun));
 
-    /* Second pass: populate the RLE runs directly. */
+    // Second pass: populate the RLE runs directly. 
     previous_value = -1;
 
     for (i = 0; i < sequence_length; i++)
